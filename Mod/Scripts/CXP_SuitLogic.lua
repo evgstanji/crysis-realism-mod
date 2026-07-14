@@ -34,7 +34,7 @@ CXP_SuitLogic = {
 				BeatDuration 	= 	0.12,   -- Длительность одного "тука" (проход от низа до верха и обратно)
 				BeatDelay 		= 	0.22,   -- Пауза от старта первого "тука" до старта второго
 				MaxCycleTime 	= 	1.5,    -- Время полного цикла (тук-тук ... пауза) при THRESHOLD ХП
-				MinCycleTime	= 	0.6     -- Время полного цикла при смерти (пульс учащается)
+				MinCycleTime	= 	0.5     -- Время полного цикла при смерти (пульс учащается)
 			},
 		}
 	}
@@ -152,7 +152,7 @@ function CXP_SuitLogic:UpdateRegen(player, frameTime)
 
 	-- Настройки плавности эффекта
 	local REGEN_FX_TARGET   = 0.6;
-	local REGEN_FX_SPEED    = REGEN_FX_TARGET / 0.6;	-- 0.4 сек. на полный разгон/затухание
+	local REGEN_FX_SPEED    = REGEN_FX_TARGET / 0.4;	-- 0.4 сек. на полный разгон/затухание
 
 	if (player.CanRepairHealth) then
 
@@ -219,14 +219,13 @@ function CXP_SuitLogic:UpdateHeartbeatAberration(player, currentHealth, glitchSp
 	local vCfg = self.Config.Visuals.Health;
 
 	if (currentHealth > 0 and currentHealth <= vCfg.THRESHOLD) then
-		local damageIntensity = (vCfg.THRESHOLD - currentHealth) / vCfg.THRESHOLD;
-		local currentCycleTime = vCfg.MaxCycleTime - (damageIntensity * (vCfg.MaxCycleTime - vCfg.MinCycleTime));
-
-		player.heartTimer = (player.heartTimer or 0.0) + frameTime;
+		local damageIntensity 	= (vCfg.THRESHOLD 	- currentHealth) 	/ vCfg.THRESHOLD;
+		local currentCycleTime 	= vCfg.MaxCycleTime - (damageIntensity 	* (vCfg.MaxCycleTime - vCfg.MinCycleTime));
+		player.heartTimer 		= (player.heartTimer or 0.0) + frameTime;
 
 		if (player.heartTimer >= currentCycleTime) then
-			player.heartTimer = player.heartTimer - currentCycleTime;
-			player.firstBeatPlayed = false;
+			player.heartTimer 		= player.heartTimer - currentCycleTime;
+			player.firstBeatPlayed 	= false;
 			player.secondBeatPlayed = false;
 		end
 
@@ -236,27 +235,47 @@ function CXP_SuitLogic:UpdateHeartbeatAberration(player, currentHealth, glitchSp
 		-- ПЕРВЫЙ УДАР
 		if (t < vCfg.BeatDuration) then
 			if (not player.firstBeatPlayed) then
-				player:PlaySoundEvent("sounds/custom:body:heartbeat", g_Vectors.v000, g_Vectors.v010, SOUND_2D, SOUND_SEMANTIC_PLAYER_FOLEY);
+
+				if (player.heartbeatSoundHandle) then 
+					player:StopSound(player.heartbeatSoundHandle); 
+				end
+
+				player.heartbeatSoundHandle = player:PlaySoundEvent("sounds/custom:body:heartbeat", 
+																	g_Vectors.v000, 
+																	g_Vectors.v010, 
+																	SOUND_2D, 
+																	SOUND_SEMANTIC_PLAYER_FOLEY);
 				player.firstBeatPlayed = true;
 			end
-			local progress = t / vCfg.BeatDuration;
-			beatValue = math.sin(progress * math.pi);
+
+			local progress 	= t / vCfg.BeatDuration;
+			beatValue 		= math.sin(progress * math.pi);
 		end
 
 		-- ВТОРОЙ УДАР
 		if (t > vCfg.BeatDelay and t < (vCfg.BeatDelay + vCfg.BeatDuration)) then
 			if (not player.secondBeatPlayed) then
-				player:PlaySoundEvent("sounds/custom:body:heartbeat", g_Vectors.v000, g_Vectors.v010, SOUND_2D, SOUND_SEMANTIC_PLAYER_FOLEY);
+
+				if (player.heartbeatSoundHandle) then 
+					player:StopSound(player.heartbeatSoundHandle); 
+				end
+
+				player.heartbeatSoundHandle = player:PlaySoundEvent("sounds/custom:body:heartbeat", 
+																	g_Vectors.v000, 
+																	g_Vectors.v010, 
+																	SOUND_2D, 
+																	SOUND_SEMANTIC_PLAYER_FOLEY);
 				player.secondBeatPlayed = true;
 			end
-			local progress = (t - vCfg.BeatDelay) / vCfg.BeatDuration;
-			beatValue = math.sin(progress * math.pi) * 0.8;
+
+			local progress 	= (t - vCfg.BeatDelay) / vCfg.BeatDuration;
+			beatValue 		= math.sin(progress * math.pi) * 0.8;
 		end
 
 		-- ПРИМЕНЕНИЕ ВИЗУАЛА
-		local targetChroma = beatValue * vCfg.PulseAberration * (0.2 + damageIntensity * 0.8);
-		local totalChroma = targetChroma + (glitchSpike * 0.5);
-		local blurAmount = math.min(totalChroma, 1.0);
+		local targetChroma 	= beatValue * vCfg.PulseAberration * (0.2 + damageIntensity * 0.8);
+		local totalChroma 	= targetChroma + (glitchSpike * 0.5);
+		local blurAmount 	= math.min(totalChroma, 1.0);
 
 		System.SetPostProcessFxParam("FilterChromaShift_Amount", blurAmount);
 		System.SetPostProcessFxParam("Dof_Active", 1);
@@ -264,8 +283,8 @@ function CXP_SuitLogic:UpdateHeartbeatAberration(player, currentHealth, glitchSp
 		System.SetPostProcessFxParam("Dof_FocusDistance", 0.0);
 		System.SetPostProcessFxParam("Dof_FocusRange", 2.5);
 	else
-		player.heartTimer = 0.0;
-		player.firstBeatPlayed = false;
+		player.heartTimer 		= 0.0;
+		player.firstBeatPlayed  = false;
 		player.secondBeatPlayed = false;
 
 		if (glitchSpike > 0) then

@@ -18,13 +18,13 @@ CXP_SuitLogic = {
 			REGEN_SUIT 				= 6.0,	
 			REGEN_STOP_ENERGY 		= 0.2,	-- До какого процента энергии будет происходить лечение
 			REGEN_START_ENERGY		= 0.9,	-- С какого процента энергии будет происходить лечение
+			MAX_ENERGY			 	= 200, 
 			
 		},
 		Visuals = {
 			DEFAULT_FOV 		= 60,
 			DEFAULT_BRIGHTNESS 	= 0.45,
 			DEFAULT_CONTRAST 	= 0.6,
-			MAX_ENERGY			 = 200, 
 
 			Health = {
 				THRESHOLD = 190, 	   			-- Порог начала эффектов от ранения     
@@ -59,13 +59,6 @@ function CXP_SuitLogic:OnHit(player, hit)
 		-- Задаем спайк (резкий скачок) глитча системы на 100%
 		player.glitchSpike = 1.0; 
 	end
-end
-
-
-
-function CXP_SuitLogic:RepairHealth()
-
-	
 end
 
 -- =====================================================================
@@ -146,47 +139,76 @@ function CXP_SuitLogic:UpdateRegen(player, frameTime)
 		System.SetCVar("r_Contrast", player.currentContrast);
 	end
 
-	-- ЛОГИКА ЛЕЧЕНИЯ (Только в режиме Силы)
-	if (currentHealth >= maxHealth or currentHealth <= 0) then
-		player.regenBuffer = 0; 
-		return;
-	end
+	
 
-	-- Лечение
-	if (currentEnergy >= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_START_ENERGY) then
-		player.CanRepairHealth = true
-	end
+	------------------------------------------------------
+	-- ################# Лечение #######################--
+	------------------------------------------------------
 
-	if (currentEnergy <= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_STOP_ENERGY) then
-		player.CanRepairHealth = false
-	end
+	if 		(currentEnergy >= cfg.Rates.MAX_ENERGY * cfg.Rates.REGEN_START_ENERGY) 		then 	player.CanRepairHealth = true; 	
+	elseif 	(currentEnergy <= cfg.Rates.MAX_ENERGY * cfg.Rates.REGEN_STOP_ENERGY)  		then 	player.CanRepairHealth = false; end
+	if 		(nanoMode 	   ~= cfg.Modes.POWER) 											then 	player.CanRepairHealth = false; end
+	if 		(currentHealth >= maxHealth or currentHealth <= 0) 							then 	player.CanRepairHealth = false;	end
 
+	-- Настройки плавности эффекта
+	local REGEN_FX_TARGET   = 0.6;
+	local REGEN_FX_SPEED    = REGEN_FX_TARGET / 0.6;	-- 0.4 сек. на полный разгон/затухание
 
-	if (nanoMode == cfg.Modes.POWER and player.CanRepairHealth) then
-        
-		player:PlaySoundEvent("sounds/interface:suit:suit_medical_repair", g_Vectors.v000, g_Vectors.v010, SOUND_2D, SOUND_SEMANTIC_PLAYER_FOLEY);
+	if (player.CanRepairHealth) then
 
+		-- Визуальный эффект - плавный разгон к целевому значению
+		player.regenFxAmount = math.min(REGEN_FX_TARGET, (player.regenFxAmount or 0) + REGEN_FX_SPEED * frameTime);
+		System.SetPostProcessFxParam("VolumetricScattering_Amount", player.regenFxAmount);
+		System.SetPostProcessFxParam("VolumetricScattering_Tilling", 1.0);
+		System.SetPostProcessFxParam("VolumetricScattering_Speed", 1.0);
+		System.SetPostProcessFxParam("VolumetricScattering_Type", 0);
+
+		-- Проигрывание звука восстановления здоровья
+		if (not player.soundRepairHealth) then
+			player.soundRepairHealth = player:PlaySoundEvent(	"sounds/interface:suit:suit_medical_repair", 
+																g_Vectors.v000, 
+																g_Vectors.v010, 
+																SOUND_2D, 
+																SOUND_SEMANTIC_PLAYER_FOLEY	);
+		end
+
+		-- Прибавление здоровья																	
         player.regenBuffer = (player.regenBuffer or 0) + (cfg.Rates.REGEN_HEALT * frameTime);
+
         if (player.regenBuffer >= 1.0) then
-            local healAmount = math.floor(player.regenBuffer);
-            player.regenBuffer = player.regenBuffer - healAmount; 
+            local healAmount 	= math.floor(player.regenBuffer);
+            player.regenBuffer 	= player.regenBuffer - healAmount; 
             player.actor:SetHealth(math.min(maxHealth, currentHealth + healAmount));
         end
 
-        -- Списание энергии (исправлено)
-        -- Добавили * frameTime, чтобы буфер копился плавно в секунду
+        -- Списание энергии 
         player.regenSuitBuffer = (player.regenSuitBuffer or 0) + (cfg.Rates.REGEN_SUIT * frameTime);
+
         if (player.regenSuitBuffer >= 1.0) then
-            local energyDrain = math.floor(player.regenSuitBuffer); -- Исправлено на маленькую букву 'f'
-            player.regenSuitBuffer = player.regenSuitBuffer - energyDrain; 
-            
-            -- Вычитаем именно energyDrain (то целое число, которое забрали из буфера)
+            local energyDrain 		= math.floor(player.regenSuitBuffer); 
+            player.regenSuitBuffer 	= player.regenSuitBuffer - energyDrain; 
             player.actor:SetNanoSuitEnergy(math.max(0, currentEnergy - energyDrain));
         end
+
     else
         player.regenSuitBuffer = 0; 
         player.regenBuffer = 0;
+
+		if (player.soundRepairHealth) then
+			player:StopSound(player.soundRepairHealth);
+			player.soundRepairHealth = nil;
+		end
+
+		-- Плавное затухание эффекта, даже если лечение прервалось резко
+		if (player.regenFxAmount and player.regenFxAmount > 0) then
+			player.regenFxAmount = math.max(0, player.regenFxAmount - REGEN_FX_SPEED * frameTime);
+			System.SetPostProcessFxParam("VolumetricScattering_Amount", player.regenFxAmount);
+		end
     end
+	------------------------------------------------------
+	-- #################################################--
+	------------------------------------------------------
+
 end
 
 
@@ -279,12 +301,13 @@ function CXP_SuitLogic:UpdateScreenEffects(player, frameTime)
 
 	-- ВЫЗОВ ПОДСИСТЕМЫ ПУЛЬСИРУЮЩЕЙ АБЕРРАЦИИ
     self:UpdateHeartbeatAberration(player, currentHealth, glitchSpike, frameTime);
+	self:TestPostEffectsCycle(player, frameTime);
 
 	-- =====================================================================
 	-- СИСТЕМА В АХУЕ (Математическая интерполяция без скачков)
 	-- =====================================================================
 	local currentEnergy = player.actor:GetNanoSuitEnergy() or 0;
-	local energyRatio = currentEnergy / cfg.Visuals.MAX_ENERGY; -- получаем значение от 0.0 до 1.0
+	local energyRatio = currentEnergy / cfg.Rates.MAX_ENERGY; -- получаем значение от 0.0 до 1.0
 	local targetInterference = 0.0;
 
 	if (energyRatio <= 0.35) then
@@ -324,7 +347,7 @@ function CXP_SuitLogic:UpdateScreenEffects(player, frameTime)
 	-- КРИТИЧЕСКИЙ ЗАРЯД КОСТЮМА (АУДИО) <= 20%
 	-- =====================================================================
 	local currentEnergy = player.actor:GetNanoSuitEnergy() or 0;
-	local energyThreshold = cfg.Visuals.MAX_ENERGY * 0.2; -- 20% от 200 = 40
+	local energyThreshold = cfg.Rates.MAX_ENERGY * 0.2; -- 20% от 200 = 40
 	
 	if (currentEnergy <= energyThreshold) then
 		-- Включаем звук искрения, если он еще не играет

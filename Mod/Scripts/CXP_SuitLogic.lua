@@ -63,56 +63,9 @@ end
 
 
 
-function CXP_SuitLogic:RepairHealth(palyer, frameTime)
+function CXP_SuitLogic:RepairHealth()
 
-	local cfg = 			self.Config;
-	local currentHealth = 	player.actor:GetHealth();
-	local maxHealth = 		player.actor:GetMaxHealth();
-	local nanoMode = 		player.actor:GetNanoSuitMode();
-	local currentEnergy = 	player.actor:GetNanoSuitEnergy();
-
-	-- ЛОГИКА ЛЕЧЕНИЯ (Только в режиме Силы)
-	if (currentHealth >= maxHealth or currentHealth <= 0) then
-		player.regenBuffer = 0; 
-		return;
-	end
-
-	-- Лечение
-	if (currentEnergy >= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_START_ENERGY) then
-		player.CanRepairHealth = true
-	end
-
-	if (currentEnergy <= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_STOP_ENERGY) then
-		player.CanRepairHealth = false
-	end
-
-
-	if (nanoMode == cfg.Modes.POWER and player.CanRepairHealth) then
-        
-		player:PlaySoundEvent("sounds/interface:suit:suit_medical_repair", g_Vectors.v000, g_Vectors.v010, SOUND_2D, SOUND_SEMANTIC_PLAYER_FOLEY);
-
-        player.regenBuffer = (player.regenBuffer or 0) + (cfg.Rates.REGEN_HEALT * frameTime);
-        if (player.regenBuffer >= 1.0) then
-            local healAmount = math.floor(player.regenBuffer);
-            player.regenBuffer = player.regenBuffer - healAmount; 
-            player.actor:SetHealth(math.min(maxHealth, currentHealth + healAmount));
-        end
-
-        -- Списание энергии (исправлено)
-        -- Добавили * frameTime, чтобы буфер копился плавно в секунду
-        player.regenSuitBuffer = (player.regenSuitBuffer or 0) + (cfg.Rates.REGEN_SUIT * frameTime);
-        if (player.regenSuitBuffer >= 1.0) then
-            local energyDrain = math.floor(player.regenSuitBuffer); -- Исправлено на маленькую букву 'f'
-            player.regenSuitBuffer = player.regenSuitBuffer - energyDrain; 
-            
-            -- Вычитаем именно energyDrain (то целое число, которое забрали из буфера)
-            player.actor:SetNanoSuitEnergy(math.max(0, currentEnergy - energyDrain));
-        end
-    else
-        player.regenSuitBuffer = 0; 
-        player.regenBuffer = 0;
-    end
-
+	
 end
 
 -- =====================================================================
@@ -121,6 +74,8 @@ end
 function CXP_SuitLogic:UpdateRegen(player, frameTime)
 	local cfg = 			self.Config;
 	local nanoMode = 		player.actor:GetNanoSuitMode();
+	local currentHealth = 	player.actor:GetHealth();
+	local maxHealth = 		player.actor:GetMaxHealth();
 	local currentEnergy = 	player.actor:GetNanoSuitEnergy();
 
 	-- ПЕРЕХВАТ ЭНЕРГИИ
@@ -191,10 +146,47 @@ function CXP_SuitLogic:UpdateRegen(player, frameTime)
 		System.SetCVar("r_Contrast", player.currentContrast);
 	end
 
-	
+	-- ЛОГИКА ЛЕЧЕНИЯ (Только в режиме Силы)
+	if (currentHealth >= maxHealth or currentHealth <= 0) then
+		player.regenBuffer = 0; 
+		return;
+	end
 
-	self.RepairHealth(palyer, frameTime);
-	
+	-- Лечение
+	if (currentEnergy >= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_START_ENERGY) then
+		player.CanRepairHealth = true
+	end
+
+	if (currentEnergy <= cfg.Visuals.MAX_ENERGY * cfg.Rates.REGEN_STOP_ENERGY) then
+		player.CanRepairHealth = false
+	end
+
+
+	if (nanoMode == cfg.Modes.POWER and player.CanRepairHealth) then
+        
+		player:PlaySoundEvent("sounds/interface:suit:suit_medical_repair", g_Vectors.v000, g_Vectors.v010, SOUND_2D, SOUND_SEMANTIC_PLAYER_FOLEY);
+
+        player.regenBuffer = (player.regenBuffer or 0) + (cfg.Rates.REGEN_HEALT * frameTime);
+        if (player.regenBuffer >= 1.0) then
+            local healAmount = math.floor(player.regenBuffer);
+            player.regenBuffer = player.regenBuffer - healAmount; 
+            player.actor:SetHealth(math.min(maxHealth, currentHealth + healAmount));
+        end
+
+        -- Списание энергии (исправлено)
+        -- Добавили * frameTime, чтобы буфер копился плавно в секунду
+        player.regenSuitBuffer = (player.regenSuitBuffer or 0) + (cfg.Rates.REGEN_SUIT * frameTime);
+        if (player.regenSuitBuffer >= 1.0) then
+            local energyDrain = math.floor(player.regenSuitBuffer); -- Исправлено на маленькую букву 'f'
+            player.regenSuitBuffer = player.regenSuitBuffer - energyDrain; 
+            
+            -- Вычитаем именно energyDrain (то целое число, которое забрали из буфера)
+            player.actor:SetNanoSuitEnergy(math.max(0, currentEnergy - energyDrain));
+        end
+    else
+        player.regenSuitBuffer = 0; 
+        player.regenBuffer = 0;
+    end
 end
 
 

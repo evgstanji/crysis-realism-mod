@@ -131,6 +131,11 @@ private:
 	Ang3 m_deltaRotation;
 	Ang3 m_xi_deltaRotation;
 	float m_speedLean;
+
+	// CXP (вариант Б): отложенный прыжок в режиме СИЛЫ
+	bool  m_jumpHeld;     // кнопка прыжка удерживается, порог ещё не пройден
+	float m_jumpHeldTime; // сколько секунд уже держим
+	bool  m_jumpPending;  // выполнить прыжок в ближайшем PreUpdate (одноразово)
 	float	m_buttonPressure;
 	bool m_bDisabledXIRot;
 	float	m_fCrouchPressedTime;
@@ -143,8 +148,6 @@ private:
 	int	m_iSuitModeActionPressed;
 	int m_iCarryingObject;
 	int m_lastSerializeFrameID;
-
-	bool m_doubleJumped;
 
 	static TActionHandler<CPlayerInput>	s_actionHandler;
 };

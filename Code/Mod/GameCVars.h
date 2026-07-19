@@ -73,6 +73,9 @@ struct SCVars
 	float dt_time;
 	float dt_meleeTime;
 
+	// CXP: порог удержания кнопки прыжка в режиме СИЛЫ (сек) для усиленного прыжка
+	float g_strengthJumpHoldTime;
+
 	int   sv_votingTimeout;
   int   sv_votingCooldown;
   float sv_votingRatio;

@@ -1125,7 +1125,10 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 				}
 				else if(mode == NANOMODE_STRENGTH)
 				{
-					// marcok: always perform strength jump
+					// CXP (вариант Б): усиленный прыжок только по удержанию кнопки
+					// (флаг ставит CPlayerInput по таймеру g_strengthJumpHoldTime).
+					// Для удалённых игроков (MP) оставлено ванильное поведение.
+					if (m_player.m_bWantStrengthJump || isRemoteClient)
 					mult = 4.7f;
 			}
 			}
@@ -1180,7 +1183,8 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 				{
 					if(m_stats.inZeroG)
 						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-10.0f);
- 					else 
+					// CXP: платим энергией/звуком только за реально усиленный прыжок
+					else if (pPlayer->m_bWantStrengthJump || isRemoteClient)
 					{
 						if (g_pGameCVars->dt_enable)
 						{
@@ -1201,6 +1205,9 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 					}
 				}
 			}
+
+			// CXP: запрос усиленного прыжка одноразовый - гасим после исполнения прыжка
+			pPlayer->m_bWantStrengthJump = false;
 
 			if(pSuit && pSuit->GetMode() == NANOMODE_SPEED)
 			{

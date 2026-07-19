@@ -1179,7 +1179,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 			CNanoSuit *pSuit = m_player.GetNanoSuit();
 			if(pSuit && pSuit->GetMode() == NANOMODE_STRENGTH)
 			{
-				if (pSuit->GetSuitEnergy() >= 70.0f)
+				if (pSuit->GetSuitEnergy() >= g_pGameCVars->g_strengthJumpCost)
 				{
 					if(m_stats.inZeroG)
 						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-10.0f);
@@ -1192,7 +1192,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 							pSuit->Tap(eNA_None);
 						}
 
-						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-70.0f);
+						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-g_pGameCVars->g_strengthJumpCost);
 						pSuit->PlaySound(STRENGTH_JUMP_SOUND, (pSuit->GetSlotValue(NANOSLOT_STRENGTH))*0.01f);
 
 						// Report super jump to AI system.

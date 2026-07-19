@@ -75,6 +75,8 @@ struct SCVars
 
 	// CXP: порог удержания кнопки прыжка в режиме СИЛЫ (сек) для усиленного прыжка
 	float g_strengthJumpHoldTime;
+	// CXP: стоимость энергии за усиленный прыжок в режиме СИЛЫ
+	float g_strengthJumpCost;
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;

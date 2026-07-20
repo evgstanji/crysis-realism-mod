@@ -736,9 +736,9 @@ void CPlayerView::ViewFirstPerson(SViewParams &viewParams)
 
 		weaponOffset += m_io.viewQuatFinal * Vec3(deltaDotSide * 0.1f + m_in.stats_leanAmount * 0.05f,0,deltaDotUp * 0.1f - fabs(m_in.stats_leanAmount) * 0.05f) * m_in.params_weaponInertiaMultiplier;
 
-		weaponAngleOffset.x -= deltaDotUp * 5.0f * m_in.params_weaponInertiaMultiplier;
-		weaponAngleOffset.z += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier;
-		weaponAngleOffset.y += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier;
+		weaponAngleOffset.x -= deltaDotUp * 5.0f * m_in.params_weaponInertiaMultiplier	 * g_pGameCVars->g_weaponInertiaMultiplayer;
+		weaponAngleOffset.z += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier * g_pGameCVars->g_weaponInertiaMultiplayer;
+		weaponAngleOffset.y += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier * g_pGameCVars->g_weaponInertiaMultiplayer;
 
 		if(m_in.stats_leanAmount<0.0f)
 			weaponAngleOffset.y += m_in.stats_leanAmount * 5.0f;

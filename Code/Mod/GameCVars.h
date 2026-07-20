@@ -77,8 +77,10 @@ struct SCVars
 	float g_strengthJumpHoldTime;
 	// CXP: стоимость энергии за усиленный прыжок в режиме СИЛЫ
 	float g_strengthJumpCost;
-
+	// CXP: лаг оружия за камерой
 	float g_weaponInertiaMultiplayer;
+	// CXP: как быстро будет сводиться целик с мушкой
+	float g_ironSightInertiaMultiplayer;
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;

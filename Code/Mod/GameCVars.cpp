@@ -134,6 +134,11 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 70.0f, 0, "CXP: cost of jump in strenght mode");
 
 	pConsole->Register("g_weaponInertiaMultiplayer", &g_weaponInertiaMultiplayer, -2.5f, 0, "CXP: lag weapon behind the camera");
+
+	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 0.5f, 0, "CXP: lag in iron sight. 1.0 - vanila");
+
+
+
 	pConsole->Register("dt_meleeTime", &dt_meleeTime, 0.3f, 0, "time in seconds between double taps for melee");
 
 	pConsole->Register("i_staticfiresounds", &i_staticfiresounds, 1, VF_DUMPTODISK, "Enable/Disable static fire sounds. Static sounds are not unloaded when idle.");

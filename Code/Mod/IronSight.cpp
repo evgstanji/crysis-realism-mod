@@ -914,7 +914,9 @@ float CIronSight::GetHBobFromFoVScale(float scale) const
 	if (mag<=1.001f)
 		return 1.0f;
 
-	return 1.0f/(mag*m_zoomparams.hbob_ratio);
+	// как быстро номад будет сводить целик с мушкой 1 - ваниль, чем меньше
+	// значение, тем дольше он будет это делать
+	return 1.0f/(mag*m_zoomparams.hbob_ratio* 0.6);
 }
 
 //------------------------------------------------------------------------

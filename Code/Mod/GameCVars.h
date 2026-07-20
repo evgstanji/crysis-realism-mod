@@ -78,6 +78,8 @@ struct SCVars
 	// CXP: стоимость энергии за усиленный прыжок в режиме СИЛЫ
 	float g_strengthJumpCost;
 
+	float g_weaponInertiaMultiplayer;
+
 	int   sv_votingTimeout;
   int   sv_votingCooldown;
   float sv_votingRatio;

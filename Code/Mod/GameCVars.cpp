@@ -132,6 +132,8 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_strengthJumpHoldTime", &g_strengthJumpHoldTime, 0.25f, 0, "CXP: hold time (sec) of jump key in strength mode to perform strength jump");
 	// CXP: стоимость единиц энергии для усиленного прыжка в режиме СИЛЫ
 	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 70.0f, 0, "CXP: cost of jump in strenght mode");
+
+	// pConsole->Register("g_weaponInertiaMult", &g_weaponInertiaMult, 2.5f, 0, "CXP: lag weapon behind the camera");
 	pConsole->Register("dt_meleeTime", &dt_meleeTime, 0.3f, 0, "time in seconds between double taps for melee");
 
 	pConsole->Register("i_staticfiresounds", &i_staticfiresounds, 1, VF_DUMPTODISK, "Enable/Disable static fire sounds. Static sounds are not unloaded when idle.");

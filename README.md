@@ -35,6 +35,7 @@ The short version is below, the full list is in [CHANGES.md](CHANGES.md).
 | `Code/` | C++ source of the mod DLL (Crysis Mod SDK + my changes) |
 | `Mod/` | Game data: only the files the mod adds or changes, in the game's folder layout |
 | `Mod/BuiltMod.bat` | Packs the mod data into `ZPatch99.pak` in the game folder |
+| `tools/Launch_Original.bat`, `tools/Launch_Mod.bat` | Start the game without or with the mod: they hide or bring back `ZPatch99.pak` and add `-mod MyMod`. Put them next to `CryMP-Client64.exe` |
 | `CHANGES.md` | What changed, by gameplay |
 | `Docs/parameter-changes.md` | Every changed value in the game's XML, original → mod |
 | `Docs/script-changes.md` | Every change inside the game's own Lua scripts |

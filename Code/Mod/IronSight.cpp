@@ -914,9 +914,10 @@ float CIronSight::GetHBobFromFoVScale(float scale) const
 	if (mag<=1.001f)
 		return 1.0f;
 
-	// как быстро номад будет сводить целик с мушкой 1 - ваниль, чем меньше
-	// значение, тем дольше он будет это делать
-	return 1.0f / (mag * m_zoomparams.hbob_ratio * g_pGameCVars->g_ironSightInertiaMultiplayer);
+	// как быстро номад будет сводить целик с мушкой. В ванили возвращаемое
+	// значение было поделено единицей: 1 / (mag * m_zoomparams.hbob_ratio)
+	// было (ваниль):
+	return g_pGameCVars->g_ironSightInertiaMultiplayer / (mag * m_zoomparams.hbob_ratio);
 }
 
 //------------------------------------------------------------------------
@@ -951,6 +952,12 @@ float CIronSight::GetZoomFoVScale(int step) const
 {
 	if (!step)
 		return 1.0f;
+
+	// CXP: у ПРОСТОГО прицела (не оптики) кратность приближения задаётся cvar
+	// g_ironSightFovScale, дефолт 1.0 = FOV не меняется. Оптика (scope_mode) -
+	// как в XML. Возвращаем 1/кратность: FoV-scale (меньше 1 = уже угол = зум).
+	if (!m_zoomparams.scope_mode)
+		return 1.0f / g_pGameCVars->g_ironSightFovScale;
 
 	return 1.0f/m_zoomparams.stages[step-1];
 }

@@ -738,13 +738,17 @@ void CActor::RagDollize( bool fallAndPlay )
 		if(pp.mass <= 0)
 			pp.mass = 80.0f; //never ragdollize without mass [Anton]
 
+		// CXP: утяжеляем труп, чтобы не улетал "как вата" от попаданий (cvar-множитель)
+		pp.mass *= g_pGameCVars->g_ragdollMassScale;
+
 		if (fallAndPlay)
 			pp.fStiffnessScale = 1200;
 
 		pe_player_dimensions playerDim;
 		pe_player_dynamics playerDyn;
 
-		playerDyn.gravity.z = 15.0f;
+		// CXP: гравитация трупа из cvar (сильнее прижимает к земле). Ваниль = 15
+		playerDyn.gravity.z = g_pGameCVars->g_ragdollGravity;
 		playerDyn.kInertia = 5.5f;
 
 		pp.pPlayerDimensions = &playerDim;

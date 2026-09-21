@@ -759,7 +759,7 @@ void CPlayerInput::PreUpdate()
 
   m_deltaMovementPrev = m_deltaMovement;
 
-	// CXP (вариант Б): таймер удержания прыжка в режиме СИЛЫ
+	// CXP: таймер удержания прыжка в режиме СИЛЫ
 	if (m_jumpHeld)
 	{
 		CNanoSuit* pSuit = m_pPlayer->GetNanoSuit();

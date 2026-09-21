@@ -135,7 +135,14 @@ void SCVars::InitCVars(IConsole *pConsole)
 
 	pConsole->Register("g_weaponInertiaMultiplayer", &g_weaponInertiaMultiplayer, -2.5f, 0, "CXP: lag weapon behind the camera");
 
-	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 0.5f, 0, "CXP: lag in iron sight. 1.0 - vanila");
+	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 1.4f, 0, "CXP: lag in iron sight. 1.0 - vanila");
+	// CXP: кратность приближения простого прицела (не оптики). 1.0 = без изменения FOV, 1.1 - как ваниль SOCOM
+	pConsole->Register("g_ironSightFovScale", &g_ironSightFovScale, 1.0f, 0, "CXP: iron sight (non-scope) magnification. 1.0 = no FOV zoom");
+	// CXP: вес и гравитация трупов - чтобы не летали как вата от попаданий
+	pConsole->Register("g_ragdollMassScale", &g_ragdollMassScale, 3.0f, 0, "CXP: ragdoll mass multiplier (heavier = less thrown by bullets). 1.0 = vanilla");
+	pConsole->Register("g_ragdollGravity", &g_ragdollGravity, 20.0f, 0, "CXP: ragdoll gravity (higher = pinned to ground). 15.0 = vanilla");
+	// CXP: сила отлёта тела от смертельного попадания (читается из Lua BasicActor:ApplyDeathImpulse). 1.0 = ваниль
+	pConsole->Register("g_deathImpulseScale", &g_deathImpulseScale, 0.35f, 0, "CXP: death impulse strength (body fly-off). 1.0 = vanilla");
 
 
 

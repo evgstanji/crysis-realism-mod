@@ -2864,6 +2864,9 @@ bool CWeapon::IsFlashlightAttached()
 //-----------------------------------------------------------------
 void CWeapon::ActivateLamLaser(bool activate, bool aiRequest /* = true */)
 {
+	// CXP: лазерный целеуказатель из мода убран полностью
+	return;
+
 	m_lamID = GetLAMAttachment();
 	m_lamAttached = m_lamID != 0;
 

@@ -81,6 +81,14 @@ struct SCVars
 	float g_weaponInertiaMultiplayer;
 	// CXP: как быстро будет сводиться целик с мушкой
 	float g_ironSightInertiaMultiplayer;
+	// CXP: кратность приближения простого прицела (не оптики). 1.0 = без изменения FOV
+	float g_ironSightFovScale;
+	// CXP: множитель массы трупа-рэгдолла (тяжелее = меньше летает от пуль). 1.0 = ваниль
+	float g_ragdollMassScale;
+	// CXP: гравитация трупа-рэгдолла (сильнее прижимает к земле). Ваниль = 15.0
+	float g_ragdollGravity;
+	// CXP: множитель импульса смерти (насколько тело отлетает от смертельного попадания). 1.0 = ваниль
+	float g_deathImpulseScale;
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;

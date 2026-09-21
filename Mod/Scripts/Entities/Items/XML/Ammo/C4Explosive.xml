@@ -1,0 +1,51 @@
+<ammo name="c4explosive" class="C4Projectile" script="scripts/entities/items/explosive.lua">
+	<geometry>
+		<firstperson name="objects/weapons/us/c4/c4_tp.cgf" />
+		<thirdperson name="objects/weapons/us/c4/c4_tp.cgf" />
+	</geometry>
+	<flags>
+		<param name="serverspawn" value="1" />
+		<param name="predictspawn" value="1" />
+	</flags>
+	<physics type="rigid">
+		<param name="mass" value="20" />
+		<param name="speed" value="4" />
+		
+		<param name="air_resistance" value="0" />
+		<param name="water_resistance" value="0.5" />
+		<param name="gravity" value="0, 0, -9.8" />
+		<param name="water_gravity" value="0, 0, -9.8" />
+
+	</physics>
+	<explosion>
+		<param name="min_radius" value="5.0" />
+		<param name="max_radius" value="25.0" />
+
+		<param name="pressure" value="8000" />
+		<param name="impulse" value="5000" />
+
+		<param name="hole_size" value="6.0" />
+		<param name="radialblurdist" value="40" />
+
+		<param name="min_phys_radius" value="5" />
+		<param name="max_phys_radius" value="10" />
+
+		<param name="terrain_hole_size" value="5" />
+		<!-- <param name="effect_scale" value="2" /> -->
+		<param name="type" value="c4" />
+
+
+		<!-- <param name="effect" value="explosions.truck_explosion.chinese_truck"/>
+		<param name="effect_scale" value="1.0" /> -->
+
+		<param name="effect" value="explosions.grenade_explosion"/>
+		<param name="effect_scale" value="2.0" />
+	</explosion>
+	<params>
+		<param name="lifetime" value="0" />
+		<param name="showtime" value="0" />
+		<param name="hitPoints" value="100" />
+		<param name="quietRemoval" value="1" />
+		<param name="noBulletHits" value="1" />
+	</params>
+</ammo>

@@ -1,0 +1,62 @@
+<ammo name="gaussbullet" class="HomingMissile">
+	<geometry>
+	</geometry>
+	<flags>
+		<!-- Убираем чисто клиентский просчет, прожектайлам нужен синхрон для физики взрыва -->
+		<param name="clientonly" value="0" />
+		<param name="predict_spawn" value="1" />
+	</flags>
+	<whiz>
+		<param name="sound" value="sounds/physics:bullet_whiz:shrapnel_by" />
+		<param name="speed" value="30" />
+	</whiz>
+	<ricochet>
+		<param name="sound" value="sounds/physics:bullet_ricochet:bullet_ricochet" />
+		<param name="speed" value="16" />
+	</ricochet>
+	<physics type="particle">
+		<param name="mass" value="0.575" />
+		<param name="speed" value="4000" />
+		
+		<param name="air_resistance" value="0" />
+		<param name="water_resistance" value="0" />
+		<param name="gravity" value="0, 0, -10" />
+		<param name="water_gravity" value="0, 0, -1" />
+		<param name="material" value="mat_metal" />
+		
+		<param name="single_contact" value="1" />
+		<param name="pierceability" value="2" />
+	</physics>
+
+	<explosion>
+		<!-- CXP: взрыв как у гранаты, но х2 меньше -->
+		<param name="pressure" value="350" />
+		<param name="min_radius" value="1.5" />
+		<param name="max_radius" value="10" />
+		<param name="min_phys_radius" value="0.5" />
+		<param name="max_phys_radius" value="2.5" />
+		<param name="hole_size" value="1" />
+		<param name="terrain_hole_size" value="1.5" />
+		<param name="effect" value="explosions.Grenade_SCAR.explosion" />
+		<param name="effect_scale" value="0.5" />
+		<param name="radialblurdist" value="30" />
+		<param name="type" value="frag" />
+	</explosion>
+
+
+	<collision>
+		<!-- <param name="effect" value="explosions.gauss.hit" /> -->
+		<param name="effect" value="explosions.gauss.hit"/>
+		<param name="scale" value="1.0"/>
+	</collision>
+
+	<trail>
+		<param name="effect" value="smoke_and_fire.Tank_round.gauss" />
+		<param name="scale" value="1.0" />
+	</trail>
+	<params>
+		<param name="lifetime" value="2" />
+		<param name="showtime" value="0.1" />
+		<param name="bulletType" value="5" /> <!-- Bullet Type 5 - Lightbullet -->
+	</params>
+</ammo>

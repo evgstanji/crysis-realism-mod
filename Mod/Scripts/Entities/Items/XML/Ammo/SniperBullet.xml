@@ -1,0 +1,73 @@
+<!-- <ammo name="sniperbullet" class="Bullet"> -->
+<ammo name="sniperbullet" class="Bullet">
+	<geometry>
+	</geometry>
+	<flags>
+		<!-- <param name="clientonly" value="1" />-->
+		<param name="serverspawn" value="1" />
+		<param name="predictspawn" value="1" />
+	</flags>
+	<whiz>
+		<param name="sound" value="sounds/physics:bullet_whiz:bullet_whiz_small" />
+		<param name="speed" value="22" />
+	</whiz>
+	<ricochet>
+		<param name="sound" value="sounds/physics:bullet_ricochet:bullet_ricochet" />
+		<param name="speed" value="16" />
+	</ricochet>
+	<physics type="particle">
+	<!-- по умолчанию 0.025 -->
+		<param name="mass" value="0.375" />
+		<!-- 1200 -->
+		<param name="speed" value="700" />
+		
+		<param name="air_resistance" value="0" />
+		<param name="water_resistance" value="0" />
+		<!-- -1 -->
+		<param name="gravity" value="0, 0, -10" />
+		<param name="water_gravity" value="0, 0, -1" />
+		<param name="material" value="mat_metal" />
+		<!-- по дефолту 7 -->
+		<param name="pierceability" value="3" />
+
+		<param name="single_contact" value="1" />
+	</physics>
+
+	<explosion>
+		<param name="damage" value="100" />
+		<!-- <param name="damage_radius" value="2.1" /> -->
+
+		<param name="min_radius" value="1" />
+		<param name="max_radius" value="4" />
+		
+		<param name="impulse" value="500" />
+		<param name="pressure" value="1500" />
+		<param name="hole_size" value="0.5" />
+		
+		<param name="effect" value="explosions.AA_flak.explosion"/>
+		<param name="effect_scale" value="0.5"/>
+		
+		<param name="min_phys_radius" value="0.2" />
+		<param name="max_phys_radius" value="0.5" />
+		<param name="radialblurdist" value="5" />
+		
+	</explosion>
+
+	<params>
+		<param name="lifetime" value="2" />
+		<param name="showtime" value="0.15" />
+		<param name="bulletType" value="3" /> <!-- Bullet Type 3 - Sniper -->
+	</params>
+	<trailUnderWater>
+		<param name="effect" value="water.bubbles.bullets" />
+		<param name="scale"  value="3.0" />
+	</trailUnderWater>
+	<!-- <trail>
+		<param name="effect" value="smoke_and_fire.weapon_Rocket.Trail" />
+		<param name="scale" value="0.3" />
+	</trail> -->
+	<trail>
+		<param name="effect" value="smoke_and_fire.Tank_round.trail" />
+		<param name="scale" value="0.1" />
+	</trail>
+</ammo>

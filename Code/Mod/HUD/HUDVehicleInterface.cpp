@@ -886,7 +886,10 @@ void CHUDVehicleInterface::ShowVehicleInterface(EVehicleHud type, bool forceFlas
 	sprintf(szAltitude,"%.0f",0.f);
 	sprintf(szDistance,"%.0f",0.f);
 
-	float fAltitude;
+	// CXP: инициализация обязательна - fAltitude присваивается только для летающих
+	// (VTOL/HELI/PARACHUTE, блок ниже), но используется ВСЕГДА (Flash args). Для
+	// лодки/танка оставалась с мусором -> Run-Time Check Failure #3 (краш в Debug).
+	float fAltitude = 0.0f;
 
 	if(((int)fSpeed) != m_statsSpeed)
 	{

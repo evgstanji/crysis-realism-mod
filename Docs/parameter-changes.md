@@ -2,7 +2,7 @@
 
 Every value this mod changes in the game's XML data, compared with the original
 Crysis 1.2 files. Generated from a parameter-by-parameter diff, so formatting
-changes are not listed. A human-readable summary is in [CHANGES.md](../CHANGES.md).
+changes are not listed. A human-readable summary is in [README.md](../README.md#all-changes).
 
 `—` means the parameter does not exist on that side.
 

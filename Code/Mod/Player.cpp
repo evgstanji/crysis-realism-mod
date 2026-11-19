@@ -12,6 +12,7 @@ History:
 *************************************************************************/
 #include "StdAfx.h"
 #include "CoopAI.h"
+#include "CXPCoopRules.h"	// CXP coop: single player suit rules in a co-op campaign
 #include "CoopAgent.h"
 #include "Game.h"
 #include "GameCVars.h"
@@ -925,7 +926,8 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 		{
 			float healthThrHigh = g_pGameCVars->g_playerLowHealthThreshold2;
 			float healthThrLow = g_pGameCVars->g_playerLowHealthThreshold;
-			if(gEnv->bMultiplayer)
+			// CXP coop: the single player low health thresholds (diff_bauer.cfg) in a co-op campaign
+			if(CXP_UseMPSuitRules())
 			{
 				healthThrLow = g_pGameCVars->g_playerLowHealthThresholdMultiplayer;
 				healthThrHigh = g_pGameCVars->g_playerLowHealthThreshold2Multiplayer;

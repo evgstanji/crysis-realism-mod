@@ -148,6 +148,7 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_ironSightSpeedScale", &g_ironSightSpeedScale, 0.75f, 0, "CXP: movement speed multiplier while aiming (iron sight and scopes). 0.35 = vanilla");
 	// CXP: потолок осколков на один взрыв (сколько выпускать - блок <fragments> в XML патрона). 0 = без ограничения
 	pConsole->Register("g_fragmentsMaxCount", &g_fragmentsMaxCount, 0, 0, "CXP: max fragments spawned by one explosion (count is set in ammo XML <fragments>). 0 = no limit");
+	pConsole->Register("g_cxpCoopDifficulty", &g_cxpCoopDifficulty, 4, 0, "CXP coop: difficulty of a co-op level (1 easy .. 4 Delta = Config/diff_bauer.cfg with the CXP suit); applied when the level loads");
 
 
 

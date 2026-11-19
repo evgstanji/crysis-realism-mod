@@ -3,6 +3,7 @@
 // Copyright (C) Crytek GmbH, 2001-2008.
 // -------------------------------------------------------------------------
 #include "StdAfx.h"
+#include "CXPCoopRules.h"	// CXP coop: single player suit rules in a co-op campaign
 #include "PlayerMovement.h"
 #include "GameUtils.h"
 #include "Game.h"
@@ -1014,7 +1015,8 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 
 		NETINPUT_TRACE(m_player.GetEntityId(), sprintMult);
 
-		if (gEnv->bMultiplayer)
+		// CXP coop: the single player sprint in a co-op campaign
+		if (CXP_UseMPSuitRules())
 		{
 			if ((m_actions & ACTION_SPRINT) && !m_player.m_stats.bIgnoreSprinting)
 				move *= m_params.sprintMultiplier * sprintMult ;
@@ -1397,7 +1399,8 @@ void CPlayerMovement::AdjustMovementForEnvironment( Vec3& move, bool sprinting )
 	//nanoSuit
 	if(CNanoSuit *pSuit = m_player.GetNanoSuit())
 	{
-		if (gEnv->bMultiplayer)
+		// CXP coop: the single player speed mode formula in a co-op campaign
+		if (CXP_UseMPSuitRules())
 		{
 			if(pSuit->GetMode() == NANOMODE_SPEED)
 			{

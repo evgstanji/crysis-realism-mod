@@ -93,6 +93,8 @@ struct SCVars
 	float g_ironSightSpeedScale;
 	// CXP: потолок числа осколков на один взрыв. 0 = без ограничения
 	int   g_fragmentsMaxCount;
+	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
+	int   g_cxpCoopDifficulty;
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;

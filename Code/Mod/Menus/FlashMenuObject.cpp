@@ -1119,7 +1119,23 @@ void CFlashMenuObject::OnLoadingStart(ILevelInfo *pLevel)
 	if(!gEnv->pSystem->IsSerializingFile())
 	{
 		m_sLastSaveGame = "";
-		SetDifficulty(); //set difficulty setting at game/level start
+		// CXP coop: a co-op level takes its difficulty from g_cxpCoopDifficulty
+		// (default 4 = Delta: Config/diff_bauer.cfg holds CXP's suit, health and
+		// AI settings), not from the profile - the CXPCoop profile never had a
+		// single player difficulty chosen, so every co-op game got Normal (the
+		// stock diff_normal.cfg). Runs on the host and on every client: each
+		// machine loads its level, so all of them get the same suit numbers.
+		if (pLevel && CoopAI::IsCoopLevelName(pLevel->GetName()))
+		{
+			int coopDiff = g_pGameCVars->g_cxpCoopDifficulty;
+			if (coopDiff < 1 || coopDiff > 4)
+				coopDiff = 4;
+			g_pGameCVars->g_difficultyLevel = coopDiff;
+			LoadDifficultyConfig(coopDiff);
+			CryLogAlways("[CXP] co-op level %s: difficulty %d", pLevel->GetName(), coopDiff);
+		}
+		else
+			SetDifficulty(); //set difficulty setting at game/level start
 	}
 
 	//remove the hud to be re-created

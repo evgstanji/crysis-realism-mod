@@ -822,6 +822,7 @@ void CProjectile::SpawnFragments(const Vec3 &pos)
 		count = min(count, g_pGameCVars->g_fragmentsMaxCount);
 
 	int hitTypeId = g_pGame->GetGameRules()->GetHitTypeId(pFragments->hitType.c_str());
+	int spawned = 0;
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -861,7 +862,13 @@ void CProjectile::SpawnFragments(const Vec3 &pos)
 			speedScale = pFragments->speed / pFragment->GetSpeed();
 
 		pFragment->Launch(pos, dir, ZERO, speedScale);
+		++spawned;
 	}
+
+	// CXP: one line a blast - how many fragments came out (checking the co-op game)
+	CryLogAlways("[CXP] %s: %d of %d fragments (%s) at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
+		GetEntity()->GetClass()->GetName(), spawned, count, pFragments->ammoType.c_str(), pos.x, pos.y, pos.z,
+		(int)gEnv->bServer, (int)gEnv->bClient, (int)gEnv->bMultiplayer);
 }
 
 //------------------------------------------------------------------------

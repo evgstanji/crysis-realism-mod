@@ -129,8 +129,29 @@ void SCVars::InitCVars(IConsole *pConsole)
 
 	pConsole->Register("dt_enable", &dt_enable, 0, 0, "suit actions activated by double-tapping");
 	pConsole->Register("dt_time", &dt_time, 0.25f, 0, "time in seconds between double taps");
-	pConsole->Register("dt_meleeTime", &dt_meleeTime, 0.3f, 0, "time in seconds between double taps for melee");
+	// CXP: усиленный прыжок в СИЛЕ только по удержанию кнопки дольше этого времени
+	pConsole->Register("g_strengthJumpHoldTime", &g_strengthJumpHoldTime, 0.25f, 0, "CXP: hold time (sec) of jump key in strength mode to perform strength jump");
+	// CXP: стоимость единиц энергии для усиленного прыжка в режиме СИЛЫ
+	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 70.0f, 0, "CXP: cost of jump in strenght mode");
 
+	pConsole->Register("g_weaponInertiaMultiplayer", &g_weaponInertiaMultiplayer, -2.5f, 0, "CXP: lag weapon behind the camera");
+
+	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 1.4f, 0, "CXP: lag in iron sight. 1.0 - vanila");
+	// CXP: кратность приближения простого прицела (не оптики). 1.0 = без изменения FOV, 1.1 - как ваниль SOCOM
+	pConsole->Register("g_ironSightFovScale", &g_ironSightFovScale, 1.0f, 0, "CXP: iron sight (non-scope) magnification. 1.0 = no FOV zoom");
+	// CXP: вес и гравитация трупов - чтобы не летали как вата от попаданий
+	pConsole->Register("g_ragdollMassScale", &g_ragdollMassScale, 3.0f, 0, "CXP: ragdoll mass multiplier (heavier = less thrown by bullets). 1.0 = vanilla");
+	pConsole->Register("g_ragdollGravity", &g_ragdollGravity, 20.0f, 0, "CXP: ragdoll gravity (higher = pinned to ground). 15.0 = vanilla");
+	// CXP: сила отлёта тела от смертельного попадания (читается из Lua BasicActor:ApplyDeathImpulse). 1.0 = ваниль
+	pConsole->Register("g_deathImpulseScale", &g_deathImpulseScale, 0.35f, 0, "CXP: death impulse strength (body fly-off). 1.0 = vanilla");
+	// CXP: скорость ходьбы в прицеле (мушка и оптика). Применяется при входе в прицел. 0.35 = ваниль
+	pConsole->Register("g_ironSightSpeedScale", &g_ironSightSpeedScale, 0.75f, 0, "CXP: movement speed multiplier while aiming (iron sight and scopes). 0.35 = vanilla");
+	// CXP: потолок осколков на один взрыв (сколько выпускать - блок <fragments> в XML патрона). 0 = без ограничения
+	pConsole->Register("g_fragmentsMaxCount", &g_fragmentsMaxCount, 0, 0, "CXP: max fragments spawned by one explosion (count is set in ammo XML <fragments>). 0 = no limit");
+
+
+
+	pConsole->Register("dt_meleeTime", &dt_meleeTime, 0.3f, 0, "time in seconds between double taps for melee");
 	pConsole->Register("i_staticfiresounds", &i_staticfiresounds, 1, VF_DUMPTODISK, "Enable/Disable static fire sounds. Static sounds are not unloaded when idle.");
 	pConsole->Register("i_soundeffects", &i_soundeffects,	1, VF_DUMPTODISK, "Enable/Disable playing item sound effects.");
 	pConsole->Register("i_lighteffects", &i_lighteffects, 1, VF_DUMPTODISK, "Enable/Disable lights spawned during item effects.");
@@ -223,12 +244,12 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_playerSuitEnergyRechargeTimeArmor", &g_playerSuitEnergyRechargeTimeArmor, 10.0f, VF_CHEAT, "Modify suit energy recharge for Player in singleplayer in armor mode.");
 	pConsole->Register("g_playerSuitEnergyRechargeTimeArmorMoving", &g_playerSuitEnergyRechargeTimeArmorMoving, 10.0f, VF_CHEAT, "Modify suit energy recharge for Player in singleplayer in armor mode while moving.");
 	pConsole->Register("g_playerSuitEnergyRechargeTimeMultiplayer", &g_playerSuitEnergyRechargeTimeMultiplayer, 20.0f, VF_CHEAT, "Modify suit energy recharge for Player in multiplayer.");
-	pConsole->Register("g_playerSuitEnergyRechargeDelay", &g_playerSuitEnergyRechargeDelay, 0.0f, VF_CHEAT, "Delay of energy recharge after the player has been hit.");
-	pConsole->Register("g_playerSuitHealthRegenTime", &g_playerSuitHealthRegenTime, 35.0f, VF_CHEAT, "Modify suit health recharge for Player.");
-	pConsole->Register("g_playerSuitHealthRegenTimeMoving", &g_playerSuitHealthRegenTimeMoving, 35.0f, VF_CHEAT, "Modify suit health recharge for moving Player.");
-	pConsole->Register("g_playerSuitArmorModeHealthRegenTime", &g_playerSuitArmorModeHealthRegenTime, 15.0f, VF_CHEAT, "Modify suit health recharge for Player in armor mode.");
-	pConsole->Register("g_playerSuitArmorModeHealthRegenTimeMoving", &g_playerSuitArmorModeHealthRegenTimeMoving, 30.0f, VF_CHEAT, "Modify suit health recharge for Player moving in armor mode.");
-	pConsole->Register("g_playerSuitHealthRegenDelay", &g_playerSuitHealthRegenDelay, 0.0f, VF_CHEAT, "Delay of health regeneration after the player has been hit.");
+	pConsole->Register("g_playerSuitEnergyRechargeDelay", &g_playerSuitEnergyRechargeDelay, 2.0f, VF_CHEAT, "Delay of energy recharge after the player has been hit.");
+	pConsole->Register("g_playerSuitHealthRegenTime", &g_playerSuitHealthRegenTime, 9999.0f, VF_CHEAT, "Modify suit health recharge for Player.");
+	pConsole->Register("g_playerSuitHealthRegenTimeMoving", &g_playerSuitHealthRegenTimeMoving, 9999.0f, VF_CHEAT, "Modify suit health recharge for moving Player.");
+	pConsole->Register("g_playerSuitArmorModeHealthRegenTime", &g_playerSuitArmorModeHealthRegenTime, 9999.0f, VF_CHEAT, "Modify suit health recharge for Player in armor mode.");
+	pConsole->Register("g_playerSuitArmorModeHealthRegenTimeMoving", &g_playerSuitArmorModeHealthRegenTimeMoving, 9999.0f, VF_CHEAT, "Modify suit health recharge for Player moving in armor mode.");
+	pConsole->Register("g_playerSuitHealthRegenDelay", &g_playerSuitHealthRegenDelay, 9999.0f, VF_CHEAT, "Delay of health regeneration after the player has been hit.");
 	pConsole->Register("g_difficultyLevel", &g_difficultyLevel, 0, VF_CHEAT|VF_READONLY, "Difficulty level");
 	pConsole->Register("g_difficultyHintSystem", &g_difficultyHintSystem, 2, VF_CHEAT|VF_READONLY, "Lower difficulty hint system (0 is off, 1 is radius based, 2 is save-game based)");
 	pConsole->Register("g_difficultyRadius", &g_difficultyRadius, 300, VF_CHEAT|VF_READONLY, "Radius in which player needs to die to display lower difficulty level hint.");
@@ -305,7 +326,7 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_debugNetPlayerInput", &g_debugNetPlayerInput, 0, VF_CHEAT, "Show some debug for player input");
 	pConsole->Register("g_debug_fscommand", &g_debug_fscommand, 0, 0, "Print incoming fscommands to console");
 	pConsole->Register("g_debugDirectMPMenu", &g_debugDirectMPMenu, 0, 0, "Jump directly to MP menu on application start.");
-	pConsole->Register("g_skipIntro", &g_skipIntro, 0, VF_CHEAT, "Skip all the intro videos.");
+	pConsole->Register("g_skipIntro", &g_skipIntro, 1, VF_CHEAT, "Skip all the intro videos.");
 	pConsole->Register("g_resetActionmapOnStart", &g_resetActionmapOnStart, 0, 0, "Resets Keyboard mapping on application start.");
 	pConsole->Register("g_useProfile", &g_useProfile, 1, 0, "Don't save anything to or load anything from profile.");
 	pConsole->Register("g_startFirstTime", &g_startFirstTime, 1, VF_DUMPTODISK, "1 before the game was started first time ever.");
@@ -392,8 +413,6 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("aim_assistAutoCoeff", &aim_assistAutoCoeff, 0.5f, 0, "The scale of auto weapons' aim assistance at continuous fire");
 	pConsole->Register("aim_assistRestrictionTimeout", &aim_assistRestrictionTimeout, 20.0f, 0, "The restriction timeout on aim assistance after user uses a mouse");
 
-
-	
 	// Controller control
 	pConsole->Register("hud_aspectCorrection", &hud_aspectCorrection, 2, 0, "Aspect ratio corrections for controller rotation: 0-off, 1-direct, 2-inverse");
 	pConsole->Register("hud_ctrl_Curve_X", &hud_ctrl_Curve_X, 3.0f, 0, "Analog controller X rotation curve");
@@ -433,7 +452,6 @@ void SCVars::InitCVars(IConsole *pConsole)
 
 	pConsole->Register("v_stabilizeVTOL", &v_stabilizeVTOL, 0.35f, VF_DUMPTODISK, "Specifies if the air movements should automatically stabilize");
 
-  	
 	pConsole->Register("pl_swimBaseSpeed", &pl_swimBaseSpeed, 4.0f, VF_CHEAT, "Swimming base speed.");
 	pConsole->Register("pl_swimBackSpeedMul", &pl_swimBackSpeedMul, 0.8f, VF_CHEAT, "Swimming backwards speed mul.");
 	pConsole->Register("pl_swimSideSpeedMul", &pl_swimSideSpeedMul, 0.9f, VF_CHEAT, "Swimming sideways speed mul.");
@@ -453,7 +471,6 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("pl_fallDamage_SpeedBias", &pl_fallDamage_SpeedBias, 1.5f, VF_CHEAT, "Damage bias for medium fall speed: =1 linear, <1 more damage, >1 less damage.");
 	pConsole->Register("pl_debugFallDamage", &pl_debugFallDamage, 0, VF_CHEAT, "Enables console output of fall damage information.");
 	
-
 	pConsole->Register("pl_zeroGSpeedMultNormal", &pl_zeroGSpeedMultNormal, 1.2f, VF_CHEAT, "Modify movement speed in zeroG, in normal mode.");
 	pConsole->Register("pl_zeroGSpeedMultNormalSprint", &pl_zeroGSpeedMultNormalSprint, 1.7f, VF_CHEAT, "Modify movement speed in zeroG, in normal sprint.");
   pConsole->Register("pl_zeroGSpeedMultSpeed", &pl_zeroGSpeedMultSpeed, 1.7f, VF_CHEAT, "Modify movement speed in zeroG, in speed mode.");
@@ -500,8 +517,7 @@ void SCVars::InitCVars(IConsole *pConsole)
     "2:  prediction\n"
     "3:  sweeping\n"
     "4:  searching\n"      
-    "5:  deviation\n"    
-    );
+					   "5:  deviation\n");
 	pConsole->Register("i_debug_mp_flowgraph", &i_debug_mp_flowgraph, 0, VF_CHEAT, "Displays info on the MP flowgraph node");
   
 	pConsole->Register("h_turnSpeed", &h_turnSpeed, 1.3f, 0);
@@ -555,7 +571,8 @@ void SCVars::InitCVars(IConsole *pConsole)
 
 	pConsole->Register("sv_pacifist", &sv_pacifist, 0, 0, "Pacifist mode (only works on dedicated server)");
  
-	pVehicleQuality = pConsole->GetCVar("v_vehicle_quality");		assert(pVehicleQuality);
+	pVehicleQuality = pConsole->GetCVar("v_vehicle_quality");
+	assert(pVehicleQuality);
 
   NetInputChainInitCVars();
 }
@@ -966,7 +983,6 @@ void CGame::UnregisterConsoleCommands()
   m_pConsole->RemoveCommand("startNextMapVoting");
 	m_pConsole->RemoveCommand("listplayers");
 
-
 	m_pConsole->RemoveCommand("g_battleDust_reload");
 	m_pConsole->RemoveCommand("bulletTimeMode");
 	m_pConsole->RemoveCommand("GOCMode");
@@ -1241,7 +1257,6 @@ void CGame::CmdStartNextMapVoting(IConsoleCmdArgs* pArgs)
     pGameRules->StartVoting(static_cast<CActor *>(pClientActor), eVS_nextMap, 0, "");
 }
 
-
 void CGame::CmdVote(IConsoleCmdArgs* pArgs)
 {
   if (!gEnv->bClient)
@@ -1282,7 +1297,6 @@ void CGame::CmdQuickGame(IConsoleCmdArgs* pArgs)
 
 void CGame::CmdQuickGameStop(IConsoleCmdArgs* pArgs)
 {
-  
 }
 
 void CGame::CmdBattleDustReload(IConsoleCmdArgs* pArgs)
@@ -1457,7 +1471,6 @@ struct SCryNetConnectListener : public IServerListener
   IServerBrowser* m_browser;
   ushort m_port;
 };
-
 
 static bool GSConnect()
 {

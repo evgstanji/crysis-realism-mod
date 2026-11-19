@@ -295,7 +295,6 @@ void CPlayerView::ViewPostProcess(CPlayer &rPlayer,SViewParams &viewParams)
 		viewParams.rotation = Quat(pLinked->GetWorldTM()) * viewParams.rotation;
 	}*/
 
-
 	// update the player rotation if view control is taken from somewhere else (e.g. animation or vehicle)
 	ViewExternalControlPostProcess(rPlayer,viewParams);
 
@@ -592,8 +591,7 @@ void CPlayerView::ViewFirstPerson(SViewParams &viewParams)
 		if(owner && owner->IsPlayer())
 		{
 			IItem *pItem = owner->GetCurrentItem();
-			if(pItem)
-			{
+			if(pItem){
 				CWeapon *pWeapon = static_cast<CWeapon*>(pItem->GetIWeapon());
 				if(pWeapon)
 				{
@@ -744,9 +742,9 @@ void CPlayerView::ViewFirstPerson(SViewParams &viewParams)
 
 		weaponOffset += m_io.viewQuatFinal * Vec3(deltaDotSide * 0.1f + m_in.stats_leanAmount * 0.05f,0,deltaDotUp * 0.1f - fabs(m_in.stats_leanAmount) * 0.05f) * m_in.params_weaponInertiaMultiplier;
 
-		weaponAngleOffset.x -= deltaDotUp * 5.0f * m_in.params_weaponInertiaMultiplier;
-		weaponAngleOffset.z += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier;
-		weaponAngleOffset.y += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier;
+		weaponAngleOffset.x -= deltaDotUp * 5.0f * m_in.params_weaponInertiaMultiplier	 * g_pGameCVars->g_weaponInertiaMultiplayer;
+		weaponAngleOffset.z += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier * g_pGameCVars->g_weaponInertiaMultiplayer;
+		weaponAngleOffset.y += deltaDotSide * 5.0f * m_in.params_weaponInertiaMultiplier * g_pGameCVars->g_weaponInertiaMultiplayer;
 
 		if(m_in.stats_leanAmount<0.0f)
 			weaponAngleOffset.y += m_in.stats_leanAmount * 5.0f;

@@ -1132,6 +1132,7 @@ protected:
 	virtual Vec3 GetModelOffset() const { return GetStanceInfo(GetStance())->modelOffset; }
 
 private:
+
 	mutable IInventory * m_pInventory;
 	mutable IInteractor * m_pInteractor;
 	void ClearExtensionCache();

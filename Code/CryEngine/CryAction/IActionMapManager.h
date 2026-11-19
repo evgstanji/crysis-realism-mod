@@ -29,7 +29,7 @@ typedef CCryName ActionId;
 enum EActionActivationMode
 {
 	eAAM_OnPress			= 0x0001, // Used when the action key is pressed
-	eAAM_OnRelease		= 0x0002, // Used when the action key is released
+	eAAM_OnRelease			= 0x0002, // Used when the action key is released
 	eAAM_OnHold				= 0x0004, // Used when the action key is on hold
 	eAAM_Always				= 0x0008,
 

@@ -2,6 +2,20 @@
 	"version": "0.2.0",
 	"configurations": [
 		{
+			"name": "game.exe (32-bit) - запуск под отладчиком",
+			"type": "cppvsdbg",
+			"request": "launch",
+			"program": "../Bin32/game.exe",
+			"args": ["-mod", "MyMod"],
+			"cwd": "${workspaceFolder}/../Bin32"
+		},
+		{
+			"name": "Attach к запущенной game.exe",
+			"type": "cppvsdbg",
+			"request": "attach",
+			"processId": "${command:pickProcess}"
+		},
+		{
 			"name": "Crysis (32-bit, DX9)",
 			"type": "cppvsdbg",
 			"request": "launch",

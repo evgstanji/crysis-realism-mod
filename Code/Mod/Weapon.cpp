@@ -106,7 +106,6 @@ CWeapon::~CWeapon()
 		m_zmDefaults->Release();
 	if (m_xmlparams)
 		m_xmlparams->Release();
-
 }
 
 //------------------------------------------------------------------------
@@ -417,8 +416,6 @@ void CWeapon::InitAmmos(const IItemParamsNode *ammos)
 
 			if (minAmmo)
 				m_minDroppedAmmo[pClass]=minAmmo;
-
-
 		}
 	}
 }
@@ -506,7 +503,6 @@ void CWeapon::InitAIOffsets(const IItemParamsNode *aiOffsetData)
 		}
 	}
 }
-
 
 //------------------------------------------------------------------------
 bool CWeapon::Init( IGameObject * pGameObject )
@@ -859,7 +855,6 @@ void CWeapon::Update( SEntityUpdateContext& ctx, int update)
   
 	CItem::Update(ctx, update);
 
-
 	if (update==eIUS_General)
 	{
 		if (fabsf(m_dofSpeed)>0.001f)
@@ -943,7 +938,6 @@ void CWeapon::Reset()
 	for (TZoomModeVector::iterator it = m_zoommodes.begin(); it != m_zoommodes.end(); it++)
 		(*it)->Release();
   
-
 	m_firemodes.resize(0);
   m_fm=0;
 
@@ -972,7 +966,6 @@ void CWeapon::Reset()
 	SetCurrentFireMode(0);
 	SetCurrentZoomMode(0);
 
-	
 	// have to refix them here.. (they get overriden by SetCurrentFireMode above)
 	for (TAccessoryMap::iterator it=m_accessories.begin(); it!=m_accessories.end(); ++it)
 		FixAccessories(GetAccessoryParams(it->first), true);
@@ -994,7 +987,6 @@ void CWeapon::UpdateFPView(float frameTime)
 		m_fm->UpdateFPView(frameTime);
 	if (m_zm)
 		m_zm->UpdateFPView(frameTime);
-
 }
 
 //------------------------------------------------------------------------
@@ -1183,8 +1175,6 @@ void CWeapon::Drop(float impulseScale, bool selectNext, bool byDeath)
 					//Swap ammo counts, it's like dropping the gun with less ammo
 					pSlave->SetAmmoCount(pAmmoType,ammoCount);
 					SetAmmoCount(pAmmoType,slaveAmmo);
-
-
 				}
 			}
 		}
@@ -1757,7 +1747,6 @@ void CWeapon::Reload(bool force)
 		else
 			m_fm->Reload(0);
 
-
 		if (!pOwner || pOwner->IsClient())
 			RequestReload();
 	}
@@ -2026,7 +2015,8 @@ int CWeapon::GetNextFireMode(int currMode) const
 		return 0;
 
 	int t = currMode;
-	do {
+	do
+	{
 		t++;
 		if (t == m_firemodes.size())
 			t = 0;
@@ -2115,7 +2105,8 @@ void CWeapon::ChangeZoomMode()
 		SetCurrentZoomMode(0);
 		*/
 	int t = m_zmId;
-	do {
+	do
+	{
 		t++;
 		if (t == m_zoommodes.size())
 			t = 0;
@@ -2505,7 +2496,6 @@ bool CWeapon::PredictProjectileHit(IPhysicalEntity *pShooter, const Vec3 &pos, c
 	if (!pProjectilePhysEntity)
 		return false;
 
-
 	projectileSpeedOut = pTestProjectile->GetSpeed();
 
 	pTestProjectile->SetVelocity(pos, dir, velocity, speed/projectileSpeedOut);
@@ -2572,7 +2562,6 @@ bool CWeapon::PredictProjectileHit(IPhysicalEntity *pShooter, const Vec3 &pos, c
 	return true;
 }
 
-
 //------------------------------------------------------------------------
 const AIWeaponDescriptor& CWeapon::GetAIWeaponDescriptor( ) const
 {
@@ -2629,8 +2618,6 @@ bool CWeapon::HasAttachmentAtHelper(const char *helper)
 					}
 				}
 			}
-
-
 		}
 	}
 	return false;
@@ -2877,6 +2864,9 @@ bool CWeapon::IsFlashlightAttached()
 //-----------------------------------------------------------------
 void CWeapon::ActivateLamLaser(bool activate, bool aiRequest /* = true */)
 {
+	// CXP: снести нахуй этот ебаный
+	return;
+
 	m_lamID = GetLAMAttachment();
 	m_lamAttached = m_lamID != 0;
 
@@ -2896,6 +2886,7 @@ void CWeapon::ActivateLamLaser(bool activate, bool aiRequest /* = true */)
 //------------------------------------------------------------------
 void CWeapon::ActivateLamLight(bool activate, bool aiRequest /* = true */)
 {
+
 	m_lamID = GetLAMAttachment();
 	if(m_lamID==0)
 		m_lamID = GetFlashlightAttachment(); 
@@ -3038,7 +3029,6 @@ void CWeapon::RaiseWeapon(bool raise, bool faster /* = false */)
 			SetDefaultIdleAnimation(eIGS_FirstPerson,g_pItemStrings->idle_raised);
 
 			RequestWeaponRaised(true);
-
 		}
 		else if(!raise && m_weaponRaised)
 		{
@@ -3069,7 +3059,6 @@ void CWeapon::RaiseWeapon(bool raise, bool faster /* = false */)
 			RequestWeaponRaised(false);
 
 			ForcePendingActions();
-
 		}
 		else
 			m_raiseProbability = 0.0f;
@@ -3188,7 +3177,6 @@ bool CWeapon::CheckAmmoRestrictions(EntityId pickerId)
 						return false;
 				}
 			}
-
 		}		
 	}
 
@@ -3308,7 +3296,6 @@ void CWeapon::GetMemoryStatistics(ICrySizer * s)
 		s->Add(*iter);
 }
 
-
 //--------------------------------------------------------
 bool CWeapon::AIUseOverrideOffset(EStance stance, float lean, Vec3& offset) const
 {
@@ -3390,7 +3377,8 @@ void CWeapon::UpdateWeaponRaising(float frameTime)
 
 			Vec3 pos = info.weaponPosition;
 			Vec3 dir = info.aimDirection;
-			Vec3 rightDir = -info.upDirection.Cross(dir); rightDir.Normalize();
+			Vec3 rightDir = -info.upDirection.Cross(dir);
+			rightDir.Normalize();
 
 			float distance = GetRaiseDistance();
 
@@ -3424,7 +3412,6 @@ void CWeapon::UpdateWeaponRaising(float frameTime)
 					RaiseWeapon(true);
 				else
 					RaiseWeapon(false);
-
 			}
 			else
 			{
@@ -3436,7 +3423,6 @@ void CWeapon::UpdateWeaponRaising(float frameTime)
 				else
 					RaiseWeapon(false);
 			}
-
 		}
 	}
 }
@@ -3456,7 +3442,6 @@ namespace
 			else
 				return false;
 		}
-
 
 		//Special case (Animated objects), check for script table value "bFriendly"
 		//Check script table (maybe is not possible to grab)
@@ -3574,7 +3559,6 @@ void CWeapon::UpdateWeaponLowering(float frameTime)
 		if(dis.len2()<5.0f)
 			stats->bLookingAtFriendlyAI = true;
 	}
-
 }
 
 //----------------------------------------------------------
@@ -3612,7 +3596,8 @@ void CWeapon::RestorePlayerSprintingStats()
 //-------------------------------------------------
 void CWeapon::OnZoomIn()
 {
-	bool hasSniperScope = false;;
+	bool hasSniperScope = false;
+	;
 	for(TAccessoryMap::const_iterator it = m_accessories.begin();it!=m_accessories.end();it++)
 	{
 		CItem* pItem = static_cast<CItem*>(m_pItemSystem->GetItem(it->second));
@@ -3636,7 +3621,8 @@ void CWeapon::OnZoomIn()
 //-------------------------------------------------
 void CWeapon::OnZoomOut()
 {
-	bool hasSniperScope = false;;
+	bool hasSniperScope = false;
+	;
 	for(TAccessoryMap::const_iterator it = m_accessories.begin();it!=m_accessories.end();it++)
 	{
 		CItem* pItem = static_cast<CItem*>(m_pItemSystem->GetItem(it->second));
@@ -3650,7 +3636,6 @@ void CWeapon::OnZoomOut()
 				SetCharacterAttachment(eIGS_FirstPerson, params->attach_helper, pItem->GetEntity(), eIGS_FirstPerson, 0);
 				hasSniperScope = true;
 			}	
-
 		}
 	}
 

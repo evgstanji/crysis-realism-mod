@@ -37,6 +37,9 @@ CPlayerInput::CPlayerInput( CPlayer * pPlayer ) :
 	m_filteredDeltaMovement(0,0,0),
 	m_buttonPressure(0.0f),
 	m_speedLean(0.0f),
+	m_jumpHeld(false),
+	m_jumpHeldTime(0.0f),
+	m_jumpPending(false),
 	m_bDisabledXIRot(false),
 	m_fCrouchPressedTime(-1.0f),
 	m_moveButtonState(0),
@@ -769,6 +772,40 @@ void CPlayerInput::PreUpdate()
 
   m_deltaMovementPrev = m_deltaMovement;
 
+	// CXP: таймер удержания прыжка в режиме СИЛЫ
+	if (m_jumpHeld)
+	{
+		CNanoSuit* pSuit = m_pPlayer->GetNanoSuit();
+		if (!pSuit || pSuit->GetMode() != NANOMODE_STRENGTH)
+		{
+			// вышли из СИЛЫ во время удержания - обычный прыжок сразу
+			m_jumpHeld = false;
+			m_jumpPending = true;
+		}
+		else
+		{
+			m_jumpHeldTime += gEnv->pTimer->GetFrameTime();
+			if (m_jumpHeldTime >= g_pGameCVars->g_strengthJumpHoldTime)
+			{
+				m_jumpHeld = false;
+				// порог пройден: усиленный прыжок, если стоим на земле
+				if (m_pPlayer->m_stats.onGround > 0.0f)
+				{
+					m_pPlayer->m_bWantStrengthJump = true;
+					m_jumpPending = true;
+				}
+			}
+		}
+	}
+
+	// CXP: одноразовое исполнение отложенного прыжка
+	if (m_jumpPending)
+	{
+		m_jumpPending = false;
+		if (m_pPlayer->GetStance() != STANCE_PRONE)
+			request.SetJump();
+	}
+
 	// handle actions
 	if (m_actions & ACTION_JUMP)
 	{
@@ -1167,7 +1204,44 @@ bool CPlayerInput::OnActionJump(EntityId entityId, const ActionId& actionId, int
 			m_pPlayer->GetNanoSuit()->Tap(eNA_Jump);
 		}
 
-		if (value > 0.0f)
+		// CXP (вариант Б): в режиме СИЛЫ на земле прыжок по нажатию не выполняется
+		// сразу. Таймер удержания тикает в PreUpdate: додержал до
+		// g_strengthJumpHoldTime - срабатывает усиленный прыжок (кнопку отпускать
+		// не нужно); отпустил раньше порога - обычный прыжок на отпускании.
+		CNanoSuit* pSuit = m_pPlayer->GetNanoSuit();
+		bool deferJump = pSuit && pSuit->GetMode() == NANOMODE_STRENGTH &&
+			m_pPlayer->GetStance() != STANCE_ZEROG &&
+			m_pPlayer->GetStance() != STANCE_SWIM;
+
+		if (deferJump)
+		{
+			if (activationMode == eAAM_OnPress)
+			{
+				if(m_actions & ACTION_PRONE || m_actions & ACTION_CROUCH)
+				{
+					// как в ванили: из приседа/лёжки прыжок только поднимает на ноги
+					m_actions &= ~ACTION_PRONE;
+					m_actions &= ~ACTION_CROUCH;
+					return false;
+				}
+
+				m_jumpHeld = true;
+				m_jumpHeldTime = 0.0f;
+				m_pPlayer->m_bWantStrengthJump = false;
+				if(m_speedLean)
+					m_speedLean = 0.0f;
+				return true;
+			}
+			if (activationMode == eAAM_OnRelease && m_jumpHeld)
+			{
+				// отпустил раньше порога - обычный прыжок
+				m_jumpHeld = false;
+				m_pPlayer->m_bWantStrengthJump = false;
+				m_jumpPending = true;
+				return true;
+			}
+		}
+		else if (value > 0.0f)
 		{
 			if(m_actions & ACTION_PRONE || m_actions & ACTION_CROUCH)
 			{

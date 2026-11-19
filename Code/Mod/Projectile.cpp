@@ -40,6 +40,9 @@ CProjectile::CProjectile()
 	m_pAmmoParams(0),
 	m_destroying(false),
 	m_tracked(false),
+	m_isFragment(false),
+	m_fragDamageDropPerMeter(0.0f),
+	m_fragDamageDropMinDistance(0.0f),
 	m_remote(false),
 	m_totalLifetime(0.0f),
 	m_scaledEffectval(0.0f),
@@ -772,6 +775,9 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 		{
 			pGameRules->ServerExplosion(explosionInfo);
 
+			// CXP: осколки - сразу после самого взрыва, из той же точки
+			SpawnFragments(epos);
+
 			// add battle dust as well
 			CBattleDust* pBD = pGameRules->GetBattleDust();
 			if(pBD)
@@ -788,6 +794,99 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 
 	if (destroy)
 		Destroy();
+}
+
+//------------------------------------------------------------------------
+// CXP: осколки при взрыве. Выпускает count пуль-осколков из точки взрыва во все
+// стороны - равномерно по сфере, 360 градусов и по горизонтали, и по вертикали.
+// Настройки берутся из блока <fragments> в XML взрывающегося патрона, потолок
+// количества - cvar g_fragmentsMaxCount (0 = без ограничения).
+// Сделано по образцу дроби дробовика (CShotgun::Shoot): SpawnAmmo -> SetParams -> Launch.
+void CProjectile::SpawnFragments(const Vec3 &pos)
+{
+	const SFragmentParams *pFragments = m_pAmmoParams->pFragments;
+	if (!pFragments || pFragments->count <= 0)
+		return;
+
+	// Класс осколка ищем по имени здесь, а не при чтении XML: XML гранаты читается
+	// раньше XML осколка (по алфавиту), и в тот момент класса осколка ещё нет.
+	IEntityClass *pFragmentClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(pFragments->ammoType.c_str());
+	if (!pFragmentClass)
+	{
+		GameWarning("CXP: fragment ammo '%s' not found (exploding ammo '%s')", pFragments->ammoType.c_str(), GetEntity()->GetClass()->GetName());
+		return;
+	}
+
+	int count = pFragments->count;
+	if (g_pGameCVars->g_fragmentsMaxCount > 0)
+		count = min(count, g_pGameCVars->g_fragmentsMaxCount);
+
+	int hitTypeId = g_pGame->GetGameRules()->GetHitTypeId(pFragments->hitType.c_str());
+
+	for (int i = 0; i < count; ++i)
+	{
+		CProjectile *pFragment = g_pGame->GetWeaponSystem()->SpawnAmmo(pFragmentClass, false);
+		if (!pFragment)
+			continue;
+
+		// Случайное направление, равномерно по всей сфере: высота z берётся
+		// равномерно от -1 до 1, угол по горизонтали - от 0 до 360 градусов.
+		// (Если брать случайными оба угла, осколки сгущались бы у полюсов.)
+		float z = Random(-1.0f, 1.0f);
+		float angle = Random(0.0f, gf_PI2);
+		float r = cry_sqrtf(max(0.0f, 1.0f - z * z));
+		Vec3 dir(r * cry_cosf(angle), r * cry_sinf(angle), z);
+
+		// Хозяин осколка - тот, кто бросил гранату: убийство засчитывается ему.
+		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
+		pFragment->SetParams(m_ownerId, 0, m_weaponId, m_fmId, pFragments->damage, hitTypeId);
+		pFragment->SetFragmentParams(pFragments->damageDropPerMeter, pFragments->damageDropMinDistance);
+
+		// SetParams велит пуле не сталкиваться с хозяином (чтобы стрелок не попадал
+		// сам в себя). Осколок должен задевать и бросившего - снимаем это исключение.
+		if (IPhysicalEntity *pFragmentPhysics = pFragment->GetEntity()->GetPhysics())
+		{
+			if (pFragmentPhysics->GetType() == PE_PARTICLE)
+			{
+				pe_params_particle pparams;
+				pparams.pColliderToIgnore = 0;
+				pFragmentPhysics->SetParams(&pparams);
+			}
+		}
+
+		// Скорость: своя из блока <fragments>, а если там 0 - из XML патрона-осколка.
+		// Launch умножает скорость из XML осколка на speedScale.
+		float speedScale = 1.0f;
+		if (pFragments->speed > 0.0f && pFragment->GetSpeed() > 0.0f)
+			speedScale = pFragments->speed / pFragment->GetSpeed();
+
+		pFragment->Launch(pos, dir, ZERO, speedScale);
+	}
+}
+
+//------------------------------------------------------------------------
+// CXP: помечает пулю как осколок. Падение урона хранится в самой пуле, потому что
+// у осколка нет своего режима огня, который обычно считает падение урона.
+void CProjectile::SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance)
+{
+	m_isFragment = true;
+	m_fragDamageDropPerMeter = damageDropPerMeter;
+	m_fragDamageDropMinDistance = damageDropMinDistance;
+}
+
+//------------------------------------------------------------------------
+// CXP: урон осколка в точке попадания. Та же формула, что у оружия (CSingle::GetDamage),
+// но расстояние считается от точки взрыва (m_initial_pos - откуда осколок вылетел),
+// а не от стрелка. Урон не уходит ниже нуля.
+int CProjectile::GetFragmentDamage(const Vec3 &hitPos) const
+{
+	float distance = (hitPos - m_initial_pos).len();
+
+	float drop = 0.0f;
+	if (m_fragDamageDropPerMeter > 0.0f && distance > m_fragDamageDropMinDistance)
+		drop = (distance - m_fragDamageDropMinDistance) * m_fragDamageDropPerMeter;
+
+	return (int)max(0.0f, (float)m_damage - drop);
 }
 
 //------------------------------------------------------------------------

@@ -48,7 +48,8 @@ SStanceInfo CActor::m_defaultStance;
 
 //FIXME:
 #define REUSE_VECTOR(table, name, value)	\
-	{ if (table->GetValueType(name) != svtObject) \
+	{                                               \
+		if (table->GetValueType(name) != svtObject) \
 	{ \
 	table->SetValue(name, (value)); \
 	} \
@@ -131,7 +132,8 @@ void SIKLimb::Update(IEntity *pOwner,float frameTime)
 		//float middle(0.5f-fabs(0.5f - (blendTime / blendTimeMax)));
 		//finalPos.z += middle * 2.0f * 5.0f;
 
-		if (blendTime == 0.0011f) blendTime = 0.0f;
+		if (blendTime == 0.0011f)
+			blendTime = 0.0f;
 
 		finalPos -= (finalPos - limbWPos) * min(blendTime / blendTimeMax,1.0f);
 		currentWPos = finalPos;
@@ -230,33 +232,7 @@ void SLinkStats::Serialize(TSerialize ser)
 
 //------------------------------------------------------------------------
 CActor::CActor()
-: m_pAnimatedCharacter(0)
-, m_isClient(false)
-, m_health(100.0f)
-, m_maxHealth(0)
-, m_pMovementController(0)
-, m_stance(STANCE_NULL)
-, m_desiredStance(STANCE_NULL)
-, m_zoomSpeedMultiplier(1.0f)
-, m_frozenAmount(0.f)
-, m_screenEffects(0)
-, m_bHasHUD(false)
-, m_autoZoomInID(0)
-, m_autoZoomOutID(0)
-, m_saturationID(0)
-, m_hitReactionID(0)
-, m_inCombat(false)
-, m_enterCombat(false)
-, m_pGrabHandler(NULL)
-,	m_teamId(0)
-,	m_lastItemId(0)
-, m_pInventory(0)
-, m_pInteractor(0)
-, m_sleepTimer(0.0f)
-, m_sleepTimerOrg(0.0f)
-, m_currentFootID(BONE_FOOT_L)
-, m_lostHelmet(0)
-, m_pWeaponAM(0)
+	: m_pAnimatedCharacter(0), m_isClient(false), m_health(100.0f), m_maxHealth(0), m_pMovementController(0), m_stance(STANCE_NULL), m_desiredStance(STANCE_NULL), m_zoomSpeedMultiplier(1.0f), m_frozenAmount(0.f), m_screenEffects(0), m_bHasHUD(false), m_autoZoomInID(0), m_autoZoomOutID(0), m_saturationID(0), m_hitReactionID(0), m_inCombat(false), m_enterCombat(false), m_pGrabHandler(NULL), m_teamId(0), m_lastItemId(0), m_pInventory(0), m_pInteractor(0), m_sleepTimer(0.0f), m_sleepTimerOrg(0.0f), m_currentFootID(BONE_FOOT_L), m_lostHelmet(0), m_pWeaponAM(0)
 {
 	m_currentPhysProfile=GetDefaultProfile(eEA_Physics);
 	//memset(&m_stances,0,sizeof(m_stances));
@@ -544,7 +520,6 @@ void CActor::Physicalize(EStance stance)
 		physicsParams->GetValue("partid",pp.nAttachToPart);
 		physicsParams->GetValue("stiffness_scale",pp.fStiffnessScale);
 
-
 		SmartScriptTable props;
 		if(GetEntity()->GetScriptTable()->GetValue("Properties", props))
 		{
@@ -598,7 +573,6 @@ void CActor::Physicalize(EStance stance)
 
 			SActorParams* params = GetActorParams();
 
-
 			if(!is_unused(playerDyn.timeImpulseRecover))
 				m_timeImpulseRecover = playerDyn.timeImpulseRecover;
 			else
@@ -644,7 +618,9 @@ void CActor::Physicalize(EStance stance)
 		primitives::capsule prim;
 
 		prim.axis.Set(0,0,1);
-		prim.center.zero(); prim.r = 0.4f; prim.hh = 0.2f;
+		prim.center.zero();
+		prim.r = 0.4f;
+		prim.hh = 0.2f;
 		IGeometry *pPrimGeom = gEnv->pPhysicalWorld->GetGeomManager()->CreatePrimitive(primitives::capsule::type, &prim);
 		phys_geometry *pGeom = gEnv->pPhysicalWorld->GetGeomManager()->RegisterGeometry(pPrimGeom, 0);
 		pe_geomparams gp;
@@ -740,13 +716,17 @@ void CActor::RagDollize( bool fallAndPlay )
 		if(pp.mass <= 0)
 			pp.mass = 80.0f; //never ragdollize without mass [Anton]
 
+		// CXP: утяжеляем труп, чтобы не улетал "как вата" от попаданий (cvar-множитель)
+		pp.mass *= g_pGameCVars->g_ragdollMassScale;
+
 		if (fallAndPlay)
 			pp.fStiffnessScale = 1200;
 
 		pe_player_dimensions playerDim;
 		pe_player_dynamics playerDyn;
 
-		playerDyn.gravity.z = 15.0f;
+		// CXP: гравитация трупа из cvar (сильнее прижимает к земле). Ваниль = 15
+		playerDyn.gravity.z = g_pGameCVars->g_ragdollGravity;
 		playerDyn.kInertia = 5.5f;
 
 		pp.pPlayerDimensions = &playerDim;
@@ -1032,7 +1012,6 @@ void CActor::SetStance(EStance desiredStance)
 */
 }
 
-
 //------------------------------------------------------
 IEntity *CActor::LinkToVehicle(EntityId vehicleId) 
 {
@@ -1203,6 +1182,7 @@ void CActor::Update(SEntityUpdateContext& ctx, int slot)
 	Vec3 cp=GetEntity()->GetWorldPos();
 	//CryLogAlways("%s::Update(current: %.2f,%.2f,%.2f)", GetEntity()->GetName(), cp.x,cp.y,cp.z);
 	// ScreenFX only on client actor
+
 	if (IsClient() && m_screenEffects == 0)
 	{
 		m_screenEffects = new CScreenEffects(this);
@@ -1238,7 +1218,8 @@ void CActor::Update(SEntityUpdateContext& ctx, int slot)
 						if (pCharacter && pCharacter->GetISkeletonPose())
 							pCharacter->GetISkeletonPose()->GoLimp();
 					}
-				} else
+				}
+				else
 					m_sleepTimer = 0;
 		}
 		//float waterLevel = gEnv->p3DEngine->GetWaterLevel(cp);
@@ -1479,8 +1460,6 @@ bool CActor::TrySetStance(EStance stance)
 	return (result != 0);
 }
 
-
-
 void CActor::SetStats(SmartScriptTable &rTable)
 {
 	SActorStats *pStats = GetActorStats();
@@ -1556,7 +1535,6 @@ void CActor::AnimationEvent(ICharacterInstance *pCharacter, const AnimEventInsta
 	// Luciano - to do: use a proper customizable parameter type for CreateScriptEvent, now only float are allowed
 	CreateScriptEvent("animationevent",atof(event.m_CustomParameter),event.m_EventName);
 }
-
 
 void CActor::RequestFacialExpression(const char* pExpressionName /* = NULL */) 
 {
@@ -2248,7 +2226,6 @@ bool CActor::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile,
 			ser.Value("unused2", x, 'skip');
 		}
 
-
 		ser.Value("ActorMass", GetActorStats()->mass, 'aMas');  //needed for physicalization
 
 		if (type == PE_NONE)
@@ -2429,21 +2406,48 @@ int CActor::GetBoneID(int ID,int slot) const
 		char boneStr[64];
 		switch(ID)
 		{
-		case BONE_BIP01:	strcpy(boneStr,"Bip01");break;
-		case BONE_SPINE:	strcpy(boneStr,"Bip01 Spine");break;
-		case BONE_SPINE2:	strcpy(boneStr,"Bip01 Spine2");break;
-		case BONE_SPINE3:	strcpy(boneStr,"Bip01 Spine3");break;
-		case BONE_HEAD:		strcpy(boneStr,"Bip01 Head");break;
-		case BONE_EYE_R:	strcpy(boneStr,"eye_right_bone");break;
-		case BONE_EYE_L:	strcpy(boneStr,"eye_left_bone");break;
-		case BONE_WEAPON: strcpy(boneStr,"weapon_bone");break;
-		case BONE_FOOT_R:	strcpy(boneStr,"Bip01 R Foot");break;
-		case BONE_FOOT_L: strcpy(boneStr,"Bip01 L Foot");break;
-		case BONE_ARM_R: strcpy(boneStr,"Bip01 R Forearm");break;
-		case BONE_ARM_L: strcpy(boneStr,"Bip01 L Forearm");break;
-		case BONE_CALF_R: strcpy(boneStr,"Bip01 R Calf");break;
-		case BONE_CALF_L: strcpy(boneStr,"Bip01 L Calf");break;
-
+		case BONE_BIP01:
+			strcpy(boneStr, "Bip01");
+			break;
+		case BONE_SPINE:
+			strcpy(boneStr, "Bip01 Spine");
+			break;
+		case BONE_SPINE2:
+			strcpy(boneStr, "Bip01 Spine2");
+			break;
+		case BONE_SPINE3:
+			strcpy(boneStr, "Bip01 Spine3");
+			break;
+		case BONE_HEAD:
+			strcpy(boneStr, "Bip01 Head");
+			break;
+		case BONE_EYE_R:
+			strcpy(boneStr, "eye_right_bone");
+			break;
+		case BONE_EYE_L:
+			strcpy(boneStr, "eye_left_bone");
+			break;
+		case BONE_WEAPON:
+			strcpy(boneStr, "weapon_bone");
+			break;
+		case BONE_FOOT_R:
+			strcpy(boneStr, "Bip01 R Foot");
+			break;
+		case BONE_FOOT_L:
+			strcpy(boneStr, "Bip01 L Foot");
+			break;
+		case BONE_ARM_R:
+			strcpy(boneStr, "Bip01 R Forearm");
+			break;
+		case BONE_ARM_L:
+			strcpy(boneStr, "Bip01 L Forearm");
+			break;
+		case BONE_CALF_R:
+			strcpy(boneStr, "Bip01 R Calf");
+			break;
+		case BONE_CALF_L:
+			strcpy(boneStr, "Bip01 L Calf");
+			break;
 		}
 
 		m_boneIDs[ID] = pCharacter->GetISkeletonPose()->GetJointIDByName(boneStr);
@@ -2496,7 +2500,6 @@ Vec3 CActor::GetLocalEyePos2(int slot) const
 
 	return GetStanceInfo(m_stance)->viewOffset;
 }
-
 
 void CActor::UpdateZeroG(float frameTime)
 {
@@ -2645,12 +2648,10 @@ bool CActor::CheckVirtualInventoryRestrictions(const std::vector<string> &invent
 	return true;
 }
 
-
 //grabbing and such
 bool CActor::CanPickUpObject(IEntity *obj, float& heavyness, float& volume)
 {
-	if (!obj)
-		return false;
+	if (!obj) return false;
 
 	if (InZeroG())
 		return true;
@@ -2878,7 +2879,6 @@ CWeapon *CActor::GetWeaponByClass(IEntityClass* pClass) const
 		return static_cast<CWeapon *>(pItem->GetIWeapon());
 	return 0;
 }
-
 
 //------------------------------------------------------------------------
 void CActor::SelectLastItem(bool keepHistory, bool forceNext /* = false */)
@@ -3356,7 +3356,6 @@ void CActor::SetSleepTimer(float timer)
 {
 	m_sleepTimerOrg=m_sleepTimer=timer;
 }
-
 
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CActor, SvRequestDropItem)
@@ -3876,7 +3875,6 @@ bool CActor::CanRagDollize() const
 		return false;
 
 	return true;
-
 }
 //------------------------------------------------------------------------
 void CActor::GetActorMemoryStatistics(ICrySizer * s)
@@ -4145,7 +4143,6 @@ void CActor::DumpActorInfo()
     CryLog("Item: %s", pItem->GetEntity()->GetName());
   }
 
-
   CryLog("=====================================");
 }
 
@@ -4185,6 +4182,3 @@ void CActor::NotifyInventoryAmmoChange(IEntityClass* pAmmoClass, int amount)
 	if(g_pGame->GetHUD())
 		g_pGame->GetHUD()->DisplayAmmoPickup(pAmmoClass->GetName(), amount);
 }
-
-
-

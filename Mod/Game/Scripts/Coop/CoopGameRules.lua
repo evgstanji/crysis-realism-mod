@@ -507,6 +507,9 @@ function TeamInstantAction:SetupPlayer(player)
 	-- is none: with C.AMMO_CAPACITY the joining player got other limits than
 	-- the host, whose player keeps the Player script's (2026-11-19)
 	local capacities = (Player and Player.ammoCapacity) or C.AMMO_CAPACITY;
+	System.LogAlways(string.format("[CXP] ammo capacities for %s from %s (bullet %s, fybullet %s)",
+		tostring(player:GetName()), (capacities == C.AMMO_CAPACITY) and "the co-op table" or "Player.ammoCapacity (CXP)",
+		tostring(capacities.bullet), tostring(capacities.fybullet)));
 	for ammo, capacity in pairs(capacities) do
 		player.ammoCapacity[ammo] = capacity;
 	end

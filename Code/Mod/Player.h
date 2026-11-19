@@ -572,6 +572,8 @@ public:
 
 	virtual void FullSerialize( TSerialize ser );
 	virtual bool NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, int flags );
+	void GetAIInputState(struct SSerializedPlayerInput& input);
+	void CoopApplyAIInput(uint8 stance, const Vec3& move, const Vec3& look, bool sprint);
 	virtual void PostSerialize();
 	//set/get actor params
 	virtual void SetHealth( int health );
@@ -587,6 +589,7 @@ public:
 	virtual void SetAngles(const Ang3 &angles);
 	virtual Ang3 GetAngles();
 	virtual void PlayAction(const char *action,const char *extension, bool looping=false);
+	void CoopTraceUpperBody(struct IAnimationGraphState* pGraph);
 	virtual void UpdateGrab(float frameTime);
 	virtual float GetActorStrength() const;
 	virtual void Freeze(bool freeze);
@@ -658,6 +661,12 @@ public:
 	void RequestGrabOnLadder(ELadderActionType reason);
 	void GrabOnLadder(ELadderActionType reason);
 	void RequestLeaveLadder(ELadderActionType reason);
+	// Crysis Coop: the ladder a grab asks for, as IsLadderUsable sets it (the AI
+	// companion's: it knows the ladder, its look need not be on it)
+	void CoopSetLadder(const Vec3& top, const Vec3& bottom, const Vec3& orient);
+	// Crysis Coop: on (or stepping off the top of) a ladder: off it (a teleport,
+	// a put-back: the ladder pulls one back onto its line every frame)
+	void CoopLeaveLadder(const Vec3* pTo = 0);
 	void LeaveLadder(ELadderActionType reason);
 
 	bool UpdateLadderAnimation(ELadderState eLS, ELadderDirection eLDIR, float time = 0.0f);
@@ -684,7 +693,10 @@ public:
 	//Hit assistance
 	bool HasHitAssistance();
 
-	void CreateVoiceListener();	
+	void CreateVoiceListener();
+	// co-op: an AI soldier's voice-chat listener off again (CoopAI)
+	void ReleaseVoiceListener();
+	bool HasVoiceListener() const { return m_pVoiceListener != NULL; }
 
 	struct SStagingParams
 	{
@@ -713,7 +725,9 @@ public:
 		}
 	};
 
-	void StagePlayer(bool bStage, SStagingParams* pStagingParams = 0); 
+	void StagePlayer(bool bStage, SStagingParams* pStagingParams = 0);
+	bool IsStagingLocked() const { return m_stagingParams.bLocked; }
+	bool IsStaged() const { return m_stagingParams.bActive; }
 
 	void NotifyObjectGrabbed(bool bIsGrab, EntityId objectId, bool bIsNPC, bool bIsTwoHanded = false); // called from OffHand.cpp. bIsGrab always true atm
 

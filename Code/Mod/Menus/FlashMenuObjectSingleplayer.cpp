@@ -12,6 +12,8 @@ History:
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
+#include "CoopSave.h"
 
 #include "FlashMenuObject.h"
 #include "FlashMenuScreen.h"
@@ -214,6 +216,8 @@ void CFlashMenuObject::UpdateSaveGames()
 	for (int i=0; i<pSGE->GetCount(); ++i)
 	{
 		pSGE->GetDescription(i, desc);
+		if (CoopSave::IsCoopSaveName(desc.name))
+			continue;
 
 		//check mod version
 		const char *tempModName = desc.metaData.xmlMetaDataNode->getAttr("ModName");
@@ -303,6 +307,9 @@ void CFlashMenuObject::UpdateSaveGames()
 
 void CFlashMenuObject::LoadGame(const char *fileName)
 {
+	// savegames cannot be loaded into a running coop session
+	if (CoopAI::IsNetGame())
+		return;
 	//overwrite the last savegame with the to be loaded one
 	m_sLastSaveGame = fileName;
 	gEnv->pGame->GetIGameFramework()->LoadGame(fileName, false, true);

@@ -11,8 +11,10 @@ History:
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
 #include "ScriptBind_GameRules.h"
 #include "GameRules.h"
+#include "CoopAgent.h"
 #include "Game.h"
 #include "GameCVars.h"
 #include "Actor.h"
@@ -32,6 +34,8 @@ History:
 #include "SoundMoods.h"
 #include "IWorldQuery.h"
 #include "ShotValidator.h"
+#include "CoopRevive.h"
+#include "CoopProps.h"
 
 #include <StlUtils.h>
 
@@ -215,6 +219,53 @@ void CGameRules::ServerHit(const HitInfo &hitInfo)
 		}
 	}
 
+	// Crysis Coop testing (coop_test_shottrace 1): a joined player's shot
+	// against where the server's copy of him points (at a vehicle's gun the
+	// gun's part, on foot his aim): the host saw a gun fixed to the car fire
+	// out sideways (2026-10-18)
+	static ICVar* pShotTrace = gEnv->pConsole->GetCVar("coop_test_shottrace");
+	if (pShotTrace && pShotTrace->GetIVal() && gEnv->bServer && info.shooterId && info.dir.GetLengthSquared() > 0.5f)
+	{
+		IActor* pShooter = m_pActorSystem->GetActor(info.shooterId);
+		if (pShooter && pShooter->IsPlayer() && pShooter != m_pGameFramework->GetClientActor())
+		{
+			Vec3 points(ZERO);
+			string what;
+			if (IVehicle* pVehicle = pShooter->GetLinkedVehicle())
+			{
+				// the last turning joint of the gun he turns (the one the
+				// barrel sits on; the seat that turns a part is at +0x6c of
+				// it, build 6156): not another seat's gun in a tank
+				for (int i = 0, n = pVehicle->GetPartCount(); i < n; ++i)
+					if (IVehiclePart* pPart = pVehicle->GetPart((unsigned int)i))
+						if (pPart->GetType() == IVehiclePart::eVPT_AnimatedJoint
+							&& (*(const float*)((const char*)pPart + 0x88) != 0.0f || *(const float*)((const char*)pPart + 0x98) != 0.0f))
+							if (IVehicleSeat* pSeat = *(IVehicleSeat**)((char*)pPart + 0x6c))
+								if (pSeat->GetPassenger(true) == info.shooterId)
+								{
+									points = pPart->GetWorldTM().GetColumn1();
+									what.Format("gun part %s", pPart->GetName().c_str());
+								}
+			}
+			else if (IMovementController* pMC = pShooter->GetMovementController())
+			{
+				SMovementState state;
+				pMC->GetMovementState(state);
+				points = state.aimDirection;
+				what = "aim";
+			}
+			if (points.GetLengthSquared() > 0.5f)
+			{
+				IEntity* pTarget = gEnv->pEntitySystem->GetEntity(info.targetId);
+				const Vec3 a = points.GetNormalized(), b = info.dir.GetNormalized();
+				const float deg = RAD2DEG(acosf(clamp_tpl(a.Dot(b), -1.0f, 1.0f)));
+				CryLogAlways("[CoopShotDir] %s hit %s: the shot %.0f deg off the server copy's %s (it yaw %.0f pitch %.0f, the shot yaw %.0f pitch %.0f)", pShooter->GetEntity()->GetName(),
+					pTarget ? pTarget->GetName() : "-", deg, what.c_str(), RAD2DEG(atan2f(-a.x, a.y)), RAD2DEG(asinf(clamp_tpl(a.z, -1.0f, 1.0f))),
+					RAD2DEG(atan2f(-b.x, b.y)), RAD2DEG(asinf(clamp_tpl(b.z, -1.0f, 1.0f))));
+			}
+		}
+	}
+
 	if (m_processingHit)
 	{
 		m_queuedHits.push(info);
@@ -356,6 +407,9 @@ void CGameRules::CullEntitiesInExplosion(const ExplosionInfo &explosionInfo)
 				// don't remove if entity is held by the player
 				if (pClientActor && pEntity->GetId()==pClientActor->GetGrabbedEntityId())
 					continue;
+				// (Crysis Coop: nor one in anybody's hands or on its way)
+				if (CoopProps::IsBusy(pEntity->GetId()))
+					continue;
 
 				// don't remove items/pickups
 				if (IItem* pItem = g_pGame->GetIGameFramework()->GetIItemSystem()->GetItem(pEntity->GetId()))
@@ -420,6 +474,18 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 	//}
 
 	TExplosionAffectedEntities affectedEntities;
+
+	// Crysis Coop: for the log, a player's explosion as a client gets it
+	// (the server logs it where the projectile goes off)
+	if (!gEnv->bServer && CoopAI::IsCoopSession())
+		if (IActor* pShooter = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(explosionInfo.shooterId))
+			if (pShooter->IsPlayer())
+				CryLogAlways("[CoopAnim] %s's explosion here at (%.1f, %.1f, %.1f), damage %.0f", pShooter->GetEntity()->GetName(),
+					explosionInfo.pos.x, explosionInfo.pos.y, explosionInfo.pos.z, explosionInfo.damage);
+	// (and where the AI companion's own rockets and charges went off: it
+	// tells its hits by them, a vehicle's damage never reaches a client)
+	if (!gEnv->bServer)
+		CoopAgent::OnExplosion(explosionInfo.shooterId, explosionInfo.weaponId, explosionInfo.pos);
 
 	if (gEnv->bServer)
   {
@@ -1084,10 +1150,26 @@ IMPLEMENT_RMI(CGameRules, ClResetMinimap)
 IMPLEMENT_RMI(CGameRules, ClSetObjective)
 {
 	CHUDMissionObjective *pObjective = SAFE_HUD_FUNC_RET(GetMissionObjectiveSystem().GetMissionObjective(params.name.c_str()));
+	if (CoopAI::IsCoopSession())
+		CryLogAlways("[CoopObj] objective %s -> status %d (%s)", params.name.c_str(), params.status, pObjective ? "known" : "UNKNOWN");
 	if(pObjective)
 	{
+		// the marker entity: same id on both sides for level entities, the
+		// name when the id does not match
+		EntityId tracked = params.entityId;
+		if (!tracked && params.rawEntityId)
+		{
+			IEntity* pEntity = gEnv->pEntitySystem->GetEntity(params.rawEntityId);
+			if (!pEntity || (!params.entityName.empty() && params.entityName != pEntity->GetName()))
+				pEntity = params.entityName.empty() ? 0 : gEnv->pEntitySystem->FindEntityByName(params.entityName.c_str());
+			tracked = pEntity ? pEntity->GetId() : 0;
+			if (!tracked)
+				CryLogAlways("[CoopObj] marker entity %u (%s) of %s not found", params.rawEntityId, params.entityName.c_str(), params.name.c_str());
+		}
+		// marker first, then the status: the status change puts the marker
+		// on the map
+		pObjective->SetTrackedEntity(tracked);
 		pObjective->SetStatus((CHUDMissionObjective::HUDMissionStatus)params.status);
-		pObjective->SetTrackedEntity(params.entityId);
 	}
 
 	return true;
@@ -1125,6 +1207,8 @@ IMPLEMENT_RMI(CGameRules, ClResetObjectives)
 IMPLEMENT_RMI(CGameRules, ClHitIndicator)
 {
 	SAFE_HUD_FUNC(IndicateHit(false, NULL,params.success));
+	// coop: the AI companion counts its hits (on the one it fights)
+	CoopAgent::OnHitIndicator(params.success);
 
 	return true;
 }
@@ -1134,6 +1218,9 @@ IMPLEMENT_RMI(CGameRules, ClDamageIndicator)
 {
 	Vec3 dir(ZERO);
 	bool vehicle=false;
+	// (the AI companion learns who shoots it: its health alone missed the
+	// hits its suit's armor took)
+	CoopAgent::OnDamaged(params.shooterId, params.weaponId);
 
 	if (IEntity *pEntity=gEnv->pEntitySystem->GetEntity(params.shooterId))
 	{
@@ -1197,5 +1284,120 @@ IMPLEMENT_RMI(CGameRules, ClEnteredGame)
 			m_pGameplayRecorder->Event(pActor->GetEntity(), GameplayEvent(eGE_Connected, 0, 0, (void*)status));
 		}
 	}
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopAIMove)
+{
+	IActor* pActor = GetActorByEntityId(params.id);
+	if (pActor && !pActor->IsPlayer() && static_cast<CActor*>(pActor)->GetActorClass() == CPlayer::GetActorClassType())
+		static_cast<CPlayer*>(pActor)->CoopApplyAIInput(params.stance, params.move, params.look, params.sprint);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopShot)
+{
+	CoopAI::OnShotMirror(params.shooter, params.weapon.c_str(), params.pos, params.dir, params.mountedId, params.mountedName.c_str());
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopVehicle)
+{
+	CoopAI::OnVehicleState(params.id, params.seq, params.pos, params.rot, params.vel, params.w);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopTurret)
+{
+	CoopAI::OnTurretState(params.id, params.part1, params.rot1, params.part2, params.rot2, 0, 0);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, SvCoopTurret)
+{
+	// Crysis Coop: a client at a vehicle's gun turned it (the sender is the
+	// channel's player; it must sit in that vehicle)
+	const int channelId = m_pGameFramework->GetGameChannelId(pNetChannel);
+	if (CActor* pActor = GetActorByChannelId(channelId))
+		CoopAI::OnTurretState(params.id, params.part1, params.rot1, params.part2, params.rot2, pActor->GetEntityId(), channelId);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, SvCoopProp)
+{
+	// Crysis Coop: a client picked up, let go of or threw a thing (the sender
+	// is the channel's player)
+	const int channelId = m_pGameFramework->GetGameChannelId(pNetChannel);
+	if (CActor* pActor = GetActorByChannelId(channelId))
+		CoopProps::OnServerMessage(params, pActor, channelId);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopProp)
+{
+	CoopProps::OnClientMessage(params, false);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopPropState)
+{
+	CoopProps::OnClientMessage(params, true);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopSync)
+{
+	// Crysis Coop: a way to walk for the AI companion (its op 5)
+	if (params.kind == 16)
+	{
+		CoopAgent::OnPath(params.op, params.name.c_str(), params.text.c_str());
+		return true;
+	}
+	CoopAI::OnSyncMirror(params.kind, params.op, params.entity, params.name.c_str(), params.text.c_str(), params.type, params.f, false);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, SvCoopSync)
+{
+	// Crysis Coop: a client's use key on a downed teammate (the sender is
+	// the channel's player)
+	if (params.kind == 13)
+	{
+		if (CActor* pActor = GetActorByChannelId(m_pGameFramework->GetGameChannelId(pNetChannel)))
+			CoopRevive::OnInputFromClient(pActor->GetEntityId(), params.name.c_str(), params.op == 1);
+		return true;
+	}
+	// the AI companion asks to catch up, to get into or out of a vehicle
+	if (params.kind == 15)
+	{
+		if (CActor* pActor = GetActorByChannelId(m_pGameFramework->GetGameChannelId(pNetChannel)))
+			CoopAgent::OnServerRequest(pActor->GetEntityId(), params.op, params.name.c_str());
+		return true;
+	}
+	CoopAI::OnSyncMirror(params.kind, params.op, params.entity, params.name.c_str(), params.text.c_str(), params.type, params.f, true);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopVoice)
+{
+	CoopAI::OnVoiceMirror(params.name.c_str(), params.pos, params.flags);
+	return true;
+}
+
+//------------------------------------------------------------------------
+IMPLEMENT_RMI(CGameRules, ClCoopFlow)
+{
+	CoopAI::OnFlowMirror(params.type.c_str(), params.key, params.node, params.port, params.entity, params.values.c_str());
 	return true;
 }

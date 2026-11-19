@@ -11,6 +11,7 @@
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
 #include "Item.h"
 #include "ItemSharedParams.h"
 #include "Game.h"
@@ -439,6 +440,7 @@ bool CItem::SetAspectProfile( EEntityAspects aspect, uint8 profile )
 		}
 	}
 
+	if (aspect == eEA_Physics) CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, true, -2);
 	return false;
 }
 
@@ -598,6 +600,7 @@ void CItem::ProcessEvent(SEntityEvent &event)
 //------------------------------------------------------------------------
 bool CItem::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, int pflags )
 {
+	CoopNetSerTrace(GetEntity(), (int)aspect, (int)profile, ser.IsReading());
 	if (aspect == eEA_Physics)
 	{
 		pe_type type = PE_NONE;
@@ -613,7 +616,7 @@ bool CItem::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, 
 			type = PE_NONE;
 			break;
 		default:
-			return false;
+			{ CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, ser.IsReading(), __LINE__); return false; }
 		}
 
 		if (type == PE_NONE)
@@ -628,9 +631,14 @@ bool CItem::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, 
 				return true;
 			}
 		}
-		else if (!pEPP)
+		else if (!pEPP || !pEPP->GetPhysicalEntity() || pEPP->GetPhysicalEntity()->GetType() != type)
 		{
-			return false;
+			// Crysis Coop: the local physics may not match the server's yet
+			// (not physicalized, ragdoll, sleeping...); consume the snapshot
+			// exactly as the writer produced it instead of desynchronising
+			// the rest of the packet
+			gEnv->pPhysicalWorld->SerializeGarbageTypedSnapshot( ser, type, 0 );
+			return true;
 		}
 
 		pEPP->SerializeTyped( ser, type, pflags );
@@ -1471,11 +1479,15 @@ void CItem::PickUp(EntityId pickerId, bool sound, bool select, bool keepHistory)
 	{
 		if (!pActor->CheckInventoryRestrictions(GetEntity()->GetClass()->GetName()))
 		{
+			if (CoopAI::IsCoopSession())
+				CryLogAlways("[CoopInv] %s cannot pick up %s: carries the most weapons of its kind", pActor->GetEntity()->GetName(), GetEntity()->GetName());
 			g_pGame->GetGameRules()->SendTextMessage(eTextMessageError, "@mp_CannotCarryMore", eRMI_ToClientChannel, pActor->GetChannelId());
 			return;
 		}
 		else if(!CheckAmmoRestrictions(pickerId))
 		{
+			if (CoopAI::IsCoopSession())
+				CryLogAlways("[CoopInv] %s cannot pick up %s: its ammunition is full", pActor->GetEntity()->GetName(), GetEntity()->GetName());
 			g_pGame->GetGameRules()->SendTextMessage(eTextMessageCenter, "@ammo_maxed_out", eRMI_ToClientChannel, pActor->GetChannelId(), (string("@")+GetEntity()->GetClass()->GetName()).c_str());
 			return;
 		}
@@ -1614,8 +1626,8 @@ void CItem::PickUp(EntityId pickerId, bool sound, bool select, bool keepHistory)
 
 		PlayAction(g_pItemStrings->pickedup);
 
-		//AI back weapon attachments
-		if(!gEnv->bMultiplayer && !IsSelected())
+		//AI back weapon attachments (Crysis Coop: in the campaign too)
+		if((!gEnv->bMultiplayer || CoopAI::IsCoopSession()) && !IsSelected())
 		{
 			AttachToBack(true);
 		}
@@ -1653,7 +1665,8 @@ void CItem::PickUp(EntityId pickerId, bool sound, bool select, bool keepHistory)
 	if (IsServer())
 	{
 		GetGameObject()->SetNetworkParent(pickerId);
-		if ((GetEntity()->GetFlags()&(ENTITY_FLAG_CLIENT_ONLY|ENTITY_FLAG_SERVER_ONLY)) == 0)
+		if ((GetEntity()->GetFlags()&(ENTITY_FLAG_CLIENT_ONLY|ENTITY_FLAG_SERVER_ONLY)) == 0 &&
+			CoopAI::IsNetBound(pickerId, GetEntityId()))
 		{
 			bool remoteSelect = m_stats.selected;
 			if(m_params.select_on_pickup)
@@ -1665,6 +1678,8 @@ void CItem::PickUp(EntityId pickerId, bool sound, bool select, bool keepHistory)
 			if (pActor->IsClient() && sound && g_pGame->GetHUD() && displayName && displayName[0])
 				g_pGame->GetHUD()->BattleLogEvent(eBLE_Information, "@mp_BLYouPickedup", displayName);
 		}
+		else if ((GetEntity()->GetFlags()&(ENTITY_FLAG_CLIENT_ONLY|ENTITY_FLAG_SERVER_ONLY)) == 0)
+			CoopAI::QueuePickup(pickerId, GetEntityId());
 	}
 }
 
@@ -2306,7 +2321,11 @@ bool CItem::AttachToHand(bool attach, bool checkAttachment)
 //------------------------------------------------------------------------
 bool CItem::AttachToBack(bool attach)
 {
-	if (gEnv->bMultiplayer || !m_params.attach_to_back)
+	// Crysis Coop: the campaign's weapons go on the back as in single player.
+	// The server loads a level in single player mode (coop_sp_world), where
+	// soldiers get their weapon put on the back; back in network mode a
+	// weapon they drew could not come off it: they aimed with empty hands
+	if ((gEnv->bMultiplayer && !CoopAI::IsCoopSession()) || !m_params.attach_to_back)
 		return false;
 
 	IEntity *pOwner = GetOwner();

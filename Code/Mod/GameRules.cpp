@@ -11,8 +11,12 @@
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
 #include "ScriptBind_GameRules.h"
 #include "GameRules.h"
+#include "CoopAgent.h"
+#include "CoopProps.h"
+#include "CoopText.h"
 #include "Game.h"
 #include "GameCVars.h"
 #include "Actor.h"
@@ -87,10 +91,15 @@ CGameRules::~CGameRules()
 	}
 
 	g_pGame->GetWeaponSystem()->GetTracerManager().Reset();
-	m_pGameFramework->GetIGameRulesSystem()->SetCurrentGameRules(0);
-	if(m_pGameFramework->GetIViewSystem())
-		m_pGameFramework->GetIViewSystem()->RemoveListener(this);
-	GetGameObject()->ReleaseActions(this);
+	// Init may have failed before it set the framework (not bound to the
+	// network): nothing was registered then
+	if (m_pGameFramework)
+	{
+		m_pGameFramework->GetIGameRulesSystem()->SetCurrentGameRules(0);
+		if(m_pGameFramework->GetIViewSystem())
+			m_pGameFramework->GetIViewSystem()->RemoveListener(this);
+		GetGameObject()->ReleaseActions(this);
+	}
 
 	delete m_pShotValidator;
 	delete m_pRadio;
@@ -592,6 +601,11 @@ bool CGameRules::OnClientConnect(int channelId, bool isReset)
 //------------------------------------------------------------------------
 void CGameRules::OnClientDisconnect(int channelId, EDisconnectionCause cause, const char *desc, bool keepClient)
 {
+	// coop debugging: which network object is which (compare with the
+	// client's dump when it was dropped for a bad object update)
+	if (CoopAI::DebugFlags() & 8)
+		gEnv->pConsole->ExecuteString("net_dump_object_state");
+
 	if (m_pShotValidator)
 		m_pShotValidator->Disconnected(channelId);
 
@@ -652,6 +666,16 @@ bool CGameRules::OnClientEnteredGame(int channelId, bool isReset)
 	int loadingSaveGame=m_pGameFramework->IsLoadingSaveGame()?1:0;
 	CallScript(m_serverStateScript, "OnClientEnteredGame", channelId, pPlayer, isReset, loadingSaveGame);
 
+	if (CoopAI::IsCoopSession())
+	{
+		// the replayed presentation flow (HUD resets of the level start...)
+		// first, the current state after it, and again a little later: the
+		// client's own level start resets objectives and radar too
+		CoopAI::SendFlowHistory(channelId);
+		CoopSendObjectives(channelId);
+		CoopAI::QueueObjectiveResend(channelId);
+	}
+
 	// don't do this on reset - have already been added to correct team!
 	if(!isReset || GetTeamCount() < 2)
 		ReconfigureVoiceGroups(pActor->GetEntityId(), -999, 0); /* -999 should never exist :) */
@@ -710,6 +734,7 @@ void CGameRules::OnTextMessage(ETextMessageType type, const char *msg,
 //------------------------------------------------------------------------
 void CGameRules::OnChatMessage(EChatMessageType type, EntityId sourceId, EntityId targetId, const char *msg, bool teamChatOnly)
 {
+	CoopAgent::OnChat(sourceId, msg);
 	//send chat message to hud
 	int teamFaction = 0;
 	if(IActor *pActor = gEnv->pGame->GetIGameFramework()->GetClientActor())
@@ -729,7 +754,19 @@ void CGameRules::OnChatMessage(EChatMessageType type, EntityId sourceId, EntityI
 	}	
 
 	if(CHUDTextChat *pChat = SAFE_HUD_FUNC_RET(GetMPChat()))
-		pChat->AddChatMessage(sourceId, msg, teamFaction, teamChatOnly);
+	{
+		// Crysis Coop: the AI companion's lines (asking a player to step away
+		// from what it blows up) in this game's language; a player's own chat
+		// as he wrote it
+		const char* translated = msg && CoopAgent::IsAgentPlayer(sourceId) ? CoopText::Tr(msg) : msg;
+		if (translated && translated != msg && strcmp(translated, msg))
+		{
+			CryLogAlways("[CoopChat] %s (shown in the game's language): %s", gEnv->pEntitySystem->GetEntity(sourceId) ? gEnv->pEntitySystem->GetEntity(sourceId)->GetName() : "?", msg);
+			pChat->AddChatMessage(sourceId, CoopText::Wide(translated).c_str(), teamFaction, teamChatOnly);
+		}
+		else
+			pChat->AddChatMessage(sourceId, msg, teamFaction, teamChatOnly);
+	}
 }
 
 //------------------------------------------------------------------------
@@ -768,6 +805,17 @@ void CGameRules::OnVehicleDestroyed(EntityId id)
 {
 	RemoveMinimapEntity(id);
 	RemoveSpawnGroup(id);
+
+	// Crysis Coop: told to the clients (the AI companion's game learns of a
+	// vehicle's destruction late or never: it fired rocket after rocket at a
+	// destroyed AA gun)
+	if (gEnv->bServer && CoopAI::IsCoopSession())
+	{
+		IEntity* pEntity = gEnv->pEntitySystem->GetEntity(id);
+		string idText;
+		idText.Format("%u", (unsigned)id);
+		CoopSendSync(16, 3, id, pEntity ? pEntity->GetName() : "", idText.c_str(), 0, 0.0f, 0);
+	}
 
 	if (gEnv->bServer)
 		CallScript(m_serverScript, "OnVehicleDestroyed", ScriptHandle(id));
@@ -903,9 +951,18 @@ void CGameRules::RevivePlayer(CActor *pActor, const Vec3 &pos, const Ang3 &angle
 		FreezeEntity(pActor->GetEntityId(), false, false);
 
 	int health = 100;
-	if(!gEnv->bMultiplayer && pActor->IsClient())
+	// Crysis Coop: every player of the campaign has the single player's health
+	// (g_playerHealthValue of the difficulty, 200), not only the host
+	if((!gEnv->bMultiplayer && pActor->IsClient()) || (CoopAI::IsCoopSession() && pActor->IsPlayer()))
 		health = g_pGameCVars->g_playerHealthValue;
 	pActor->SetMaxHealth(health);
+
+	// Crysis Coop: up where it revives, upright, before its living body is
+	// made: made at the body lying there (under the ground's surface, tilted
+	// as it fell), the server's copy of a revived companion kept falling
+	// through the ground at the graveyard (the user's game, 2026-10-23)
+	if (CoopAI::IsCoopSession() && pActor->IsPlayer())
+		pActor->GetEntity()->SetWorldTM(Matrix34::Create(Vec3(1.0f, 1.0f, 1.0f), Quat::CreateRotationZ(angles.z), pos));
 
 	if (!m_pGameFramework->IsChannelOnHold(pActor->GetChannelId()))
 		pActor->GetGameObject()->SetAspectProfile(eEA_Physics, eAP_Alive);
@@ -1111,9 +1168,13 @@ void CGameRules::KillPlayer(CActor *pActor, bool dropItem, bool ragdoll, EntityI
 //------------------------------------------------------------------------
 void CGameRules::MovePlayer(CActor *pActor, const Vec3 &pos, const Ang3 &angles)
 {
+	// (off a ladder first: it pulls him back onto its line every frame)
+	if (pActor->IsPlayer() && !strcmp(pActor->GetActorClass(), CPlayer::GetActorClassType()))
+		static_cast<CPlayer*>(pActor)->CoopLeaveLadder(&pos);
 	CActor::MoveParams params(pos, Quat(angles));
 	pActor->GetGameObject()->InvokeRMI(CActor::ClMoveTo(), params, eRMI_ToClientChannel|eRMI_NoLocalCalls, pActor->GetChannelId());
 	pActor->GetEntity()->SetWorldTM(Matrix34::Create(Vec3(1,1,1), params.rot, params.pos));
+	CoopAI::ForgetPlayerExit(pActor->GetEntityId());
 }
 
 //------------------------------------------------------------------------
@@ -1648,6 +1709,178 @@ void CGameRules::AddObjective(int teamId, const char *objective, int status, Ent
 		if (pObjectives->find(CONST_TEMP_STRING(objective))==pObjectives->end())
 			pObjectives->insert(TObjectiveMap::value_type(objective, TObjective(status, entityId)));
 	}
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopBroadcastObjective(const char* id, int status, EntityId trackedId)
+{
+	if (!gEnv->bServer || !id)
+		return;
+	GetGameObject()->InvokeRMI(ClSetObjective(), SetObjectiveParams(id, status, trackedId), eRMI_ToRemoteClients);
+	CryLogAlways("[CoopObj] broadcast %s -> %d", id, status);
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint)
+{
+	CoopAIMoveParams params;
+	params.id = id;
+	params.stance = stance;
+	params.move = move;
+	params.look = look;
+	params.sprint = sprint;
+	GetGameObject()->InvokeRMI(ClCoopAIMove(), params, eRMI_ToRemoteClients);
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopSendFlow(const char* type, uint32 key, uint32 node, uint32 port, uint32 entity, const char* values, int channelId)
+{
+	CoopFlowParams params;
+	params.type = type;
+	params.key = key;
+	params.node = node;
+	params.port = port;
+	params.entity = entity;
+	params.values = values;
+	if (channelId)
+		GetGameObject()->InvokeRMI(ClCoopFlow(), params, eRMI_ToClientChannel, channelId);
+	else
+		GetGameObject()->InvokeRMI(ClCoopFlow(), params, eRMI_ToRemoteClients);
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopSendVoice(const char* name, const Vec3& pos, uint32 flags)
+{
+	CoopVoiceParams params;
+	params.name = name;
+	params.pos = pos;
+	params.flags = flags;
+	GetGameObject()->InvokeRMI(ClCoopVoice(), params, eRMI_ToRemoteClients);
+}
+
+//------------------------------------------------------------------------
+static void CoopFillSync(CGameRules::CoopSyncParams& params, int kind, int op, EntityId entity, const char* name, const char* text, int type, float f)
+{
+	params.kind = (uint8)kind;
+	params.op = (uint8)op;
+	params.entity = entity;
+	params.name = name ? name : "";
+	params.text = text ? text : "";
+	params.type = type;
+	params.f = f;
+}
+
+void CGameRules::CoopSendSync(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f, int channelId)
+{
+	CoopSyncParams params;
+	CoopFillSync(params, kind, op, entity, name, text, type, f);
+	if (channelId)
+		GetGameObject()->InvokeRMI(ClCoopSync(), params, eRMI_ToClientChannel, channelId);
+	else
+		GetGameObject()->InvokeRMI(ClCoopSync(), params, eRMI_ToRemoteClients);
+}
+
+void CGameRules::CoopSendVehicle(const CoopVehicleParams& params, int channelId)
+{
+	if (channelId)
+		GetGameObject()->InvokeRMI(ClCoopVehicle(), params, eRMI_ToClientChannel, channelId);
+	else
+		GetGameObject()->InvokeRMI(ClCoopVehicle(), params, eRMI_ToRemoteClients);
+}
+
+// a gun's turn: a client sends it to the server, the server to every other
+// client (not back to the one at the gun, nor to itself)
+void CGameRules::CoopSendTurret(const CoopTurretParams& params, int exceptChannel)
+{
+	if (!gEnv->bServer)
+		GetGameObject()->InvokeRMI(SvCoopTurret(), params, eRMI_ToServer);
+	else if (exceptChannel)
+		GetGameObject()->InvokeRMI(ClCoopTurret(), params, eRMI_ToOtherClients | eRMI_NoLocalCalls, exceptChannel);
+	else
+		GetGameObject()->InvokeRMI(ClCoopTurret(), params, eRMI_ToRemoteClients);
+}
+
+void CGameRules::CoopSendPropToServer(const CoopPropParams& params)
+{
+	GetGameObject()->InvokeRMI(SvCoopProp(), params, eRMI_ToServer);
+}
+
+// the things to carry go to the games in the game only: one still connecting
+// or loading the level is told everything at once when it is in
+// (CoopProps::SendHistory). A continued campaign's 523 moved things, sent as
+// the host's load ended, reached the companion while it loaded the level and
+// its connection broke (three different net errors, 2026-10-22)
+static bool CoopPropChannel(int channelId)
+{
+	INetChannel* pChannel = channelId ? g_pGame->GetIGameFramework()->GetNetChannel(channelId) : 0;
+	return pChannel && !pChannel->IsLocal() && pChannel->GetContextViewState() >= eCVS_InGame;
+}
+
+int CGameRules::CoopSendProp(const CoopPropParams& params, int channelId)
+{
+	int reached = 0;
+	for (size_t i = 0; i < (channelId ? 1 : m_channelIds.size()); ++i)
+	{
+		const int channel = channelId ? channelId : m_channelIds[i];
+		if (!CoopPropChannel(channel))
+			continue;
+		GetGameObject()->InvokeRMI(ClCoopProp(), params, eRMI_ToClientChannel, channel);
+		++reached;
+	}
+	return reached;
+}
+
+int CGameRules::CoopSendPropState(const CoopPropParams& params, int channelId)
+{
+	int reached = 0;
+	for (size_t i = 0; i < (channelId ? 1 : m_channelIds.size()); ++i)
+	{
+		const int channel = channelId ? channelId : m_channelIds[i];
+		if (!CoopPropChannel(channel))
+			continue;
+		GetGameObject()->InvokeRMI(ClCoopPropState(), params, eRMI_ToClientChannel, channel);
+		++reached;
+	}
+	return reached;
+}
+
+void CGameRules::CoopSendSyncToServer(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f)
+{
+	CoopSyncParams params;
+	CoopFillSync(params, kind, op, entity, name, text, type, f);
+	GetGameObject()->InvokeRMI(SvCoopSync(), params, eRMI_ToServer);
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopSendShot(EntityId shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
+{
+	CoopShotParams params;
+	params.shooter = shooter;
+	params.weapon = weapon;
+	params.pos = pos;
+	params.dir = dir;
+	params.mountedId = mountedId;
+	params.mountedName = mountedName ? mountedName : "";
+	GetGameObject()->InvokeRMI(ClCoopShot(), params, eRMI_ToRemoteClients);
+}
+
+//------------------------------------------------------------------------
+void CGameRules::CoopSendObjectives(int channelId)
+{
+	CHUD* pHUD = g_pGame->GetHUD();
+	if (!gEnv->bServer || !pHUD)
+		return;
+	const std::vector<CHUDMissionObjective>& objectives = pHUD->GetMissionObjectiveSystem().GetObjectives();
+	int sent = 0;
+	for (size_t i = 0; i < objectives.size(); ++i)
+	{
+		const CHUDMissionObjective& o = objectives[i];
+		if (o.GetStatus() == CHUDMissionObjective::DEACTIVATED && !o.GetTrackedEntity())
+			continue;
+		GetGameObject()->InvokeRMI(ClSetObjective(), SetObjectiveParams(o.GetID(), (int)o.GetStatus(), o.GetTrackedEntity()), eRMI_ToClientChannel, channelId);
+		++sent;
+	}
+	CryLogAlways("[CoopObj] sent %d objectives to channel %d", sent, channelId);
 }
 
 //------------------------------------------------------------------------
@@ -2841,6 +3074,16 @@ void CGameRules::SendChatMessage(EChatMessageType type, EntityId sourceId, Entit
 
 	ChatLog(type, sourceId, targetId, msg);
 
+	// Crysis Coop: the AI companion's lines (asking a player to step away
+	// from what it is about to blow up) in the middle of every player's
+	// screen too, each in his game's language (the HUD's messages are)
+	if (gEnv->bServer && msg && *msg && CoopAgent::IsAgentPlayer(sourceId))
+	{
+		IEntity* pSource = gEnv->pEntitySystem->GetEntity(sourceId);
+		CryLogAlways("[CoopChat] %s: %s (in the middle of every player's screen)", pSource ? pSource->GetName() : "?", msg);
+		SendTextMessage(eTextMessageCenter, msg, eRMI_ToAllClients);
+	}
+
 	if (gEnv->bServer)
 	{
 		switch(type)
@@ -3030,6 +3273,15 @@ bool CGameRules::OnCollision(const SGameCollision& event)
 		return true;
 
 	//Prevent squad-mates being hit by bullets/collision damage from object held by the player
+	// (Crysis Coop: a thing in anybody's hands, CoopProps' list: the host's own
+	// hand and the friends', who are no "client actor" here)
+	if (CoopProps::Enabled())
+	{
+		IEntity *pTarget = event.pCollision->iForeignData[1]==PHYS_FOREIGN_ID_ENTITY ? (IEntity*)event.pCollision->pForeignData[1]:0;
+		IEntity *pSource = event.pCollision->iForeignData[0]==PHYS_FOREIGN_ID_ENTITY ? (IEntity*)event.pCollision->pForeignData[0]:0;
+		if ((pTarget && CoopProps::IsHeld(pTarget->GetId())) || (pSource && CoopProps::IsHeld(pSource->GetId())))
+			return false;
+	}
 	if(!gEnv->bMultiplayer)
 	{
 		IEntity *pTarget = event.pCollision->iForeignData[1]==PHYS_FOREIGN_ID_ENTITY ? (IEntity*)event.pCollision->pForeignData[1]:0;
@@ -3665,6 +3917,9 @@ bool CGameRules::HasEntityRespawnData(EntityId entityId) const
 //------------------------------------------------------------------------
 void CGameRules::ScheduleEntityRespawn(EntityId entityId, bool unique, float timer)
 {
+	// Crysis Coop: no fresh copies of the campaign's vehicles either
+	if (CoopAI::IsCoopSession() && m_pGameFramework->GetIVehicleSystem()->GetVehicle(entityId))
+		return;
 	if (!gEnv->bServer || m_pGameFramework->IsEditing())
 		return;
 
@@ -3830,6 +4085,15 @@ void CGameRules::AbortEntityRespawn(EntityId entityId, bool destroyData)
 //------------------------------------------------------------------------
 void CGameRules::ScheduleEntityRemoval(EntityId entityId, float timer, bool visibility)
 {
+	// Crysis Coop: a network game clears a destroyed vehicle away after a few
+	// seconds; the campaign leaves the wreck where it burned, as in single
+	// player (a pickup the joined player parked "vanished")
+	if (CoopAI::IsCoopSession() && m_pGameFramework->GetIVehicleSystem()->GetVehicle(entityId))
+	{
+		IEntity *pVehicle = m_pEntitySystem->GetEntity(entityId);
+		CoopAI::Trace("WRECK %s stays (network removal in %.0f s skipped)", pVehicle ? pVehicle->GetName() : "?", timer);
+		return;
+	}
 	if (!gEnv->bServer || m_pGameFramework->IsEditing())
 		return;
 

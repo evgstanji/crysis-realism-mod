@@ -2,10 +2,10 @@ cmake_minimum_required(VERSION 3.15)
 
 ################################################################################
 
-project(MyMod
-	VERSION 1.0.0.0
-	DESCRIPTION "Crysis Mod SDK"
-	HOMEPAGE_URL "https://github.com/ccomrade/c1-mod-sdk"
+project(Coop
+	VERSION 0.12.0.0
+	DESCRIPTION "Crysis co-op campaign"
+	HOMEPAGE_URL "https://github.com/SeniorStackOverflow/crysis-coop"
 	LANGUAGES CXX RC
 )
 
@@ -26,10 +26,35 @@ endif()
 
 # prepare files in Crysis/Mods/MyMod/
 # PROJECT_BINARY_DIR is expected to be either Bin32/ or Bin64/ inside Crysis/Mods/MyMod/
+# Crysis Coop: the engine lets a friend in only with exactly the host's mod
+# version (info.xml): major.minor.patch, the same string tools/package.ps1 writes
+set(COOP_MOD_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}")
 configure_file(info.xml.in ${PROJECT_BINARY_DIR}/../info.xml)
 configure_file(logo.jpg ${PROJECT_BINARY_DIR}/../logo.jpg COPYONLY)
 
 configure_file(project.h.in ${PROJECT_BINARY_DIR}/project.h)
+
+# Crysis Coop: the build id (Docs/VERSIONING.md): the commit this build is made
+# from, "+changes" when the working tree differs from it. build_coop.bat
+# configures anew every time; only Code/Mod/CoopBuildId.cpp includes it
+set(COOP_BUILD_ID "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND)
+	execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+		WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE COOP_COMMIT RESULT_VARIABLE COOP_GIT_RESULT
+		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+	if(COOP_GIT_RESULT EQUAL 0 AND COOP_COMMIT)
+		# (what the mod is made of, new files too - as tools/package.ps1 checks)
+		execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain -- Mod Code Launcher Installer
+			CMakeLists.txt info.xml.in project.h.in build_id.h.in
+			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE COOP_GIT_CHANGES ERROR_QUIET)
+		set(COOP_BUILD_ID "${COOP_COMMIT}")
+		if(COOP_GIT_CHANGES)
+			string(APPEND COOP_BUILD_ID "+changes")
+		endif()
+	endif()
+endif()
+configure_file(build_id.h.in ${PROJECT_BINARY_DIR}/build_id.h)
 
 ################################################################################
 
@@ -51,6 +76,22 @@ add_library(${CMAKE_PROJECT_NAME} MODULE
 	Code/Mod/Charge.cpp
 	Code/Mod/Claymore.cpp
 	Code/Mod/ClientSynchedStorage.cpp
+	Code/Mod/CoopAI.cpp
+	Code/Mod/CoopCloud.cpp
+	Code/Mod/CoopHeap.cpp
+	Code/Mod/CoopMenu.cpp
+	Code/Mod/CoopRelay.cpp
+	Code/Mod/CoopRevive.cpp
+	Code/Mod/CoopPak.cpp
+	Code/Mod/CoopProps.cpp
+	Code/Mod/CoopAgent.cpp
+	Code/Mod/CoopBuildId.cpp
+	Code/Mod/CoopJpeg.cpp
+	Code/Mod/CoopSave.cpp
+	Code/Mod/CoopSound.cpp
+	Code/Mod/CoopSoundMeter.cpp
+	Code/Mod/CoopText.cpp
+	Code/Mod/CoopWebSocket.cpp
 	Code/Mod/CompatibilityAlienMovementController.cpp
 	Code/Mod/DebugGun.cpp
 	Code/Mod/Detonate.cpp
@@ -140,6 +181,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE
 	Code/Mod/NetInputChainDebug.cpp
 	Code/Mod/NetPlayerInput.cpp
 	Code/Mod/Nodes/FlowActorSensor.cpp
+	Code/Mod/Nodes/CoopFlowNodes.cpp
 	Code/Mod/Nodes/FlowFadeNode.cpp
 	Code/Mod/Nodes/FlowHitInfoNode.cpp
 	Code/Mod/Nodes/FlowNanoSuitNodes.cpp
@@ -246,3 +288,32 @@ target_include_directories(${CMAKE_PROJECT_NAME}
 		Code/Mod
 		${PROJECT_BINARY_DIR}
 )
+
+# Crysis Coop: linker map for symbolizing C1-Launcher crash reports
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "/MAP:${PROJECT_BINARY_DIR}/Coop.map")
+
+################################################################################
+
+# Crysis Coop: CrysisCoop.exe, the launcher (the game with the mod)
+add_executable(CrysisCoop WIN32
+	Launcher/Launcher.cpp
+	Launcher/Launcher.rc
+	Launcher/Update.cpp
+	Launcher/Mcp.cpp
+)
+
+set_source_files_properties(Launcher/Launcher.rc PROPERTIES OBJECT_DEPENDS
+	"${PROJECT_BINARY_DIR}/project.h;${CMAKE_CURRENT_SOURCE_DIR}/Launcher/CrysisCoop.ico")
+
+target_include_directories(CrysisCoop PRIVATE ${PROJECT_BINARY_DIR})
+target_compile_definitions(CrysisCoop PRIVATE UNICODE _UNICODE)
+# the Russian messages are UTF-8
+target_compile_options(CrysisCoop PRIVATE /utf-8)
+target_link_libraries(CrysisCoop PRIVATE version winhttp bcrypt ws2_32)
+
+################################################################################
+
+# Crysis Coop: CoopTestHook.dll, the autotester's window hook for the test
+# games it starts (tests/autotest; never shipped)
+add_library(CoopTestHook SHARED tests/autotest/hook/CoopTestHook.cpp)
+target_compile_definitions(CoopTestHook PRIVATE UNICODE _UNICODE)

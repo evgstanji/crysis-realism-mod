@@ -1,0 +1,210 @@
+# Crysis Coop: the mod's texts in Russian (UTF-8), see Code/Mod/CoopText.h.
+# A line: the English text as the code says it, a tab, the translation.
+# %s: a part that changes (a name, a number, another text of this list).
+
+# ---- the co-op menu
+CRYSIS CO-OP	CRYSIS: КООПЕРАТИВ
+NEW CAMPAIGN	НОВАЯ КАМПАНИЯ
+CAMPAIGNS	КАМПАНИИ
+JOIN A FRIEND	ИГРА У ДРУГА
+Keep my checkpoints in the cloud	Хранить мои чекпоинты в облаке
+Connect directly when possible (lower latency)	Подключаться напрямую, когда можно (меньше задержка)
+AI companion (a second player, bot or AI agent)	ИИ-компаньон (второй игрок: бот или ИИ-агент)
+looking for your campaigns...	ищу твои кампании...
+no campaign yet	кампаний пока нет
+"%s" - %s	«%s» — %s
+%s (%s), checkpoint %s, %s	%s (%s), чекпоинт %s, %s
+Continue	Продолжить
+New campaign	Новая кампания
+All campaigns	Все кампании
+Join a friend	Подключиться к другу
+Back	Назад
+Campaign name (optional):	Название кампании (можно пропустить):
+Campaign N	Кампания N
+Start on the level:	Начать с уровня:
+Your friends stay with you: their games join the new one by themselves.	Друзья остаются с тобой: их игры сами подключатся к новой.
+Looking for your campaigns (this PC and the cloud)...	Ищу твои кампании (на этом компьютере и в облаке)...
+No campaign yet: start one with New campaign.	Кампаний пока нет: начни через «Новая кампания».
+newer in the cloud	в облаке новее
+this PC + cloud	этот ПК + облако
+this PC	этот ПК
+cloud	облако
+cloud (a friend's game)	облако (игра друга)
+Checkpoint before	Чекпоинт раньше
+Newer checkpoint	Чекпоинт новее
+Sure? Delete	Точно удалить?
+Delete	Удалить
+Refresh	Обновить
+Your friend's code:	Код друга:
+Join	Войти
+The host sees his code on the screen and in his co-op menu.	Хост видит свой код на экране и в своём меню коопа.
+It is always the same code: next time it is filled in already.	Код всегда один и тот же: в следующий раз он будет уже вписан.
+Connecting to game %s...	Подключаюсь к игре %s...
+Game %s: loading the level...	Игра %s: загружается уровень...
+In game %s	В игре %s
+Game %s: the host is loading, you join again by yourself	Игра %s: хост загружается, ты подключишься снова сам
+Cannot join: %s	Не удалось войти: %s
+Co-op code: %s	Код коопа: %s
+Co-op code: waiting for the relay...	Код коопа: жду ретранслятор...
+Co-op code: not online yet	Код коопа: ещё не в сети
+Friends: Co-op game > Join a friend, and this code. It never changes.	Друзьям: «Кооперативная игра» > «Подключиться к другу» и этот код. Он не меняется.
+Friends in the game: %s (%s directly)	Друзей в игре: %s (напрямую: %s)
+Friends in the game: %s	Друзей в игре: %s
+AI companion: in the game (AI agents: CrysisCoop.exe -coop_mcp)	ИИ-компаньон: в игре (для ИИ-агентов: CrysisCoop.exe -coop_mcp)
+AI companion: joining...	ИИ-компаньон: подключается...
+AI companion CANNOT JOIN: nothing new for %s s (companion.log). Turn it off and on to try again	ИИ-компаньон НЕ МОЖЕТ ВОЙТИ: ничего нового уже %s с (companion.log). Выключи и включи его, чтобы попробовать снова
+AI companion CANNOT JOIN: its game started 5 times and did not get in (companion.log). Turn it off and on to try again	ИИ-компаньон НЕ МОЖЕТ ВОЙТИ: его игра запускалась 5 раз и не вошла (companion.log). Выключи и включи его, чтобы попробовать снова
+AI companion: started; joins when your game is ready (after the intro or a checkpoint load)	ИИ-компаньон: запущен; войдёт, когда твоя игра будет готова (после вступления или загрузки чекпоинта)
+AI companion: its game closed; starting it again (try %s of 5)	ИИ-компаньон: его игра закрылась; запускаю снова (попытка %s из 5)
+AI companion: starting...	ИИ-компаньон: запускается...
+Campaign: %s	Кампания: %s
+(saved at the first checkpoint)	(сохранится на первом чекпоинте)
+Campaign %s	Кампания %s
+Save now	Сохранить сейчас
+Back to the last checkpoint	Вернуться к последнему чекпоинту
+The checkpoint before	Предыдущий чекпоинт
+The newer checkpoint	Более новый чекпоинт
+Other campaigns / new campaign	Другие кампании / новая кампания
+Playing on a server (not through the relay)	Игра на сервере (не через ретранслятор)
+In your friend's game %s	В игре друга %s
+Connection: %s ms (directly)	Связь: %s мс (напрямую)
+Connection: %s ms (through the relay)	Связь: %s мс (через ретранслятор)
+The host saves the game. If he loads a checkpoint, you join again by yourself.	Игру сохраняет хост. Если он загрузит чекпоинт, ты подключишься снова сам.
+Leave the game	Выйти из игры
+Continuing...	Продолжаю...
+Continuing from the checkpoint before...	Продолжаю с предыдущего чекпоинта...
+Continuing from the newer checkpoint...	Продолжаю с более нового чекпоинта...
+AI companion on: it joins your game in a moment	ИИ-компаньон включён: сейчас войдёт в твою игру
+AI companion off	ИИ-компаньон выключен
+Joining...	Подключаюсь...
+Starting...	Запускаю...
+
+# ---- the levels
+Contact	Контакт
+Recovery	Спасение
+Relic	Реликвия
+Assault	Штурм
+Onslaught	Натиск
+Awakening	Пробуждение
+Core	Ядро
+Paradise Lost	Потерянный рай
+Exodus	Исход
+Ascension	Вознесение
+Reckoning	Возмездие
+
+# ---- the HUD
+CO-OP code %s  -  %s friend in the game  -  Esc > Co-op game for the co-op menu	КОД КООПА %s  -  друзей в игре: %s  -  Esc > «Кооперативная игра»: меню коопа
+CO-OP code %s  -  %s friends in the game  -  Esc > Co-op game for the co-op menu	КОД КООПА %s  -  друзей в игре: %s  -  Esc > «Кооперативная игра»: меню коопа
+Co-op code: %s (always the same)  -  your friend types in the console: coop_join %s	Код коопа: %s (всегда один и тот же)  -  друг вводит в консоли: coop_join %s
+
+# ---- downed players and revive
+EVERYBODY IS DOWN	ВСЕ РАНЕНЫ
+Back to the last checkpoint in %s	Возврат к последнему чекпоинту через %s
+%s is reviving you	%s поднимает тебя
+YOU ARE DOWN	ТЫ РАНЕН
+A teammate can revive you: he holds F next to you	Напарник может поднять тебя: пусть удерживает F рядом с тобой
+Reviving %s	Поднимаю: %s
+Hold F to revive %s	Удерживай F, чтобы поднять: %s
+%s is down - %s m	%s ранен — %s м
+%s is down	%s ранен
+%s revived %s	%s поднял %s
+
+# ---- the game's messages
+Waiting for the host to finish the level intro...	Ждём, пока хост досмотрит вступление уровня...
+%s joined the co-op	%s присоединился к коопу
+Level complete! Next: %s	Уровень пройден! Дальше: %s
+Co-op campaign complete!	Кооп-кампания пройдена!
+
+# ---- saving and loading
+Saved: checkpoint %s, %s	Сохранено: чекпоинт %s, %s
+Campaign "%s" deleted (also from the cloud)	Кампания «%s» удалена (и из облака)
+Campaign "%s" deleted (and off your cloud list)	Кампания «%s» удалена (и из твоего списка в облаке)
+Campaign "%s" deleted	Кампания «%s» удалена
+Downloading the campaign's checkpoint from the cloud...	Скачиваю чекпоинт кампании из облака...
+The cloud's checkpoint is not available: continuing from the one on this PC	Чекпоинт в облаке недоступен: продолжаю с того, что на этом ПК
+The campaign could not be downloaded	Не удалось скачать кампанию
+The saved game could not be loaded: the level starts from the beginning	Сохранение не загрузилось: уровень начнётся сначала
+Friends may not be able to join this game: if they cannot, host it again with coop_continue	Друзья, возможно, не смогут войти в эту игру: если не получится, запусти её снова через coop_continue
+Only the host of a co-op game can save	Сохранять может только хост кооп-игры
+The game will be saved as soon as possible (%s)	Игра сохранится, как только будет можно (%s)
+cutscene	идёт ролик
+saving not allowed now	сейчас сохранять нельзя
+the host is dead	хост погиб
+the host is in the air	хост в воздухе
+no coop game	нет кооп-игры
+Saving...	Сохраняю...
+No campaign is being played here (Continue picks one)	Здесь сейчас не идёт кампания («Продолжить» выберет её)
+No saved co-op progress. Start a new game with: coop_host	Нет сохранённого прогресса коопа. Новую игру начинает: coop_host
+No such campaign (coop_campaigns lists them)	Нет такой кампании (список: coop_campaigns)
+This campaign has no previous checkpoint on this PC	У этой кампании нет предыдущего чекпоинта на этом ПК
+The campaign's checkpoint is missing on this PC	Чекпоинта этой кампании нет на этом ПК
+
+# ---- joining a friend: why it did not work
+The host's game is gone	Игры хоста больше нет
+The host has closed the game	Хост закрыл игру
+The host did not come back	Хост не вернулся
+the host's version of the mod is older than yours (host: %s, yours: %s). The host needs to restart Crysis Coop: it updates itself when it starts	у хоста версия мода старее твоей (у хоста: %s, у тебя: %s). Хосту нужно перезапустить Crysis Coop: он сам обновится при запуске
+your version of the mod is older than the host's (yours: %s, host: %s). Restart Crysis Coop: it updates itself when it starts	твоя версия мода старее, чем у хоста (у тебя: %s, у хоста: %s). Перезапусти Crysis Coop: он сам обновится при запуске
+the host has another version of the mod (%s, yours: %s). Both need the same one: start Crysis Coop again, it updates itself	у хоста другая версия мода (%s, у тебя: %s). Нужна одинаковая: запустите Crysis Coop заново, он сам обновится
+the host's Crysis is another version (both need 1.2.1)	у хоста другая версия Crysis (обоим нужна 1.2.1)
+the host's game is full	игра хоста заполнена
+the host's game stopped answering	игра хоста перестала отвечать
+this game has no level %s (run the mod's installer again)	в этой игре нет уровня %s (запусти установщик мода ещё раз)
+the connection to the host was lost	связь с хостом потеряна
+the relay is full, try again later	ретранслятор переполнен, попробуй позже
+the relay runs another version of the mod (update the mod)	на ретрансляторе другая версия мода (обнови мод)
+no coop game with this code (check the code; the host must be in the game)	нет кооп-игры с таким кодом (проверь код; хост должен быть в игре)
+that coop game is full	эта кооп-игра заполнена
+cannot reach the relay (internet connection?)	нет связи с ретранслятором (интернет?)
+this Windows has no WebSocket support (Windows 8 or later needed)	эта Windows не поддерживает WebSocket (нужна Windows 8 или новее)
+unknown error	неизвестная ошибка
+The host is loading the game. You will join again by yourself.	Хост загружает игру. Ты подключишься снова сам.
+AI companion cannot join: its game started 5 times and did not get in. Esc > Co-op game: turn it off and on	ИИ-компаньон не может войти: его игра запускалась 5 раз и не вошла. Esc > «Кооперативная игра»: выключи и включи его
+AI companion cannot join your game. Esc > Co-op game: turn it off and on	ИИ-компаньон не может войти в твою игру. Esc > «Кооперативная игра»: выключи и включи его
+AI companion could not get in: its game starts again (try %s of 5)	ИИ-компаньон не смог войти: его игра запускается снова (попытка %s из 5)
+
+# ---- the console: what the player's commands answer (the log keeps English)
+[CoopSave] %s	[CoopSave] %s
+[CoopRelay] %s	[CoopRelay] %s
+[Coop] %s	[Coop] %s
+new campaign "%s" (%s)	новая кампания «%s» (%s)
+looking for the campaigns (this PC and the cloud)...	ищу кампании (на этом ПК и в облаке)...
+No co-op campaigns yet. Start one with: coop_host	Кооп-кампаний пока нет. Начать: coop_host
+%s. "%s" - %s, checkpoint %s, %s (%s)	%s. «%s» — %s, чекпоинт %s, %s (%s)
+this PC, newer in the cloud	этот ПК, в облаке новее
+this PC and the cloud	этот ПК и облако
+the cloud	облако
+the cloud, hosted by %s	облако, хост: %s
+(the cloud did not answer: campaigns on this PC only)	(облако не ответило: только кампании на этом ПК)
+progress loaded: %s, checkpoint %s (saved %s)	прогресс загружен: %s, чекпоинт %s (сохранён %s)
+usage: coop_campaign_delete <number or name>   (see coop_campaigns)	использование: coop_campaign_delete <номер или название>   (список: coop_campaigns)
+usage: coop_join <code>   (the code the host sees when he starts a coop game)	использование: coop_join <код>   (код хост видит, когда запускает кооп-игру)
+joining coop game %s through %s ...	подключаюсь к кооп-игре %s через %s ...
+player id %s	id игрока %s
+(none)	(нет)
+friends join with: coop_join %s   (%s connected, %s of them directly; relay %s ms)	друзья входят так: coop_join %s   (подключено: %s, из них напрямую: %s; ретранслятор %s мс)
+waiting for the relay %s: %s	жду ретранслятор %s: %s
+waiting for the relay %s	жду ретранслятор %s
+not hosting a coop game (coop_relay_enable %s, relay %s)	кооп-игра не запущена (coop_relay_enable %s, ретранслятор %s)
+joined game %s: waiting for the host to be ready	в игре %s: жду, пока хост будет готов
+joined, direct connection to the host: %s ms (through the relay: %s ms)	в игре, прямая связь с хостом: %s мс (через ретранслятор: %s мс)
+joined through the relay: %s ms (no direct connection)	в игре через ретранслятор: %s мс (прямой связи нет)
+no game running: %s	игра не запущена: %s
+Crysis Coop: host a new co-op campaign: coop_host [level] [campaign name]  (default: the first level)	Crysis Coop: новая кооп-кампания: coop_host [уровень] [название]  (по умолчанию первый уровень)
+Crysis Coop: host a co-op campaign from its last checkpoint: coop_continue [number or name] [prev]  (default: the newest)	Crysis Coop: продолжить кооп-кампанию с последнего чекпоинта: coop_continue [номер или название] [prev]  (по умолчанию самая новая)
+Crysis Coop: the host goes back to the last checkpoint (coop_load prev: the one before); friends join again by themselves	Crysis Coop: хост возвращается к последнему чекпоинту (coop_load prev: к предыдущему); друзья подключатся снова сами
+Crysis Coop: the co-op campaigns on this PC and in the cloud	Crysis Coop: кооп-кампании на этом ПК и в облаке
+Crysis Coop: delete a co-op campaign: coop_campaign_delete <number or name>	Crysis Coop: удалить кооп-кампанию: coop_campaign_delete <номер или название>
+Crysis Coop: the host saves the co-op progress now	Crysis Coop: хост сохраняет кооп-прогресс сейчас
+Crysis Coop: join a friend's coop game: coop_join <code>  (no code: the last one)	Crysis Coop: войти в кооп-игру друга: coop_join <код>  (без кода: последняя)
+Crysis Coop: leave the joined coop game (no joining again by itself)	Crysis Coop: выйти из кооп-игры друга (без повторного входа)
+Crysis Coop: the code friends join with, connection and latency	Crysis Coop: код для друзей, связь и задержка
+Crysis Coop: go to another coop map with every connected player (server)	Crysis Coop: перейти на другую кооп-карту со всеми игроками (сервер)
+Only the host saves and loads the co-op game	Сохраняет и загружает кооперативную игру только хост
+The host loads the last checkpoint	Хост загружает последний чекпоинт
+There is no checkpoint of this campaign to load yet	У этой кампании ещё нет чекпоинта для загрузки
+Loading the last checkpoint	Загрузка последнего чекпоинта
+
+# ---- the AI companion in the chat
+%s, step away from the target: I'm about to fire a rocket at it	%s, отойди от цели: я сейчас выстрелю по ней из гранатомёта
+%s, step away from the target: I'm about to set off the C4	%s, отойди от цели: я сейчас взорву C4

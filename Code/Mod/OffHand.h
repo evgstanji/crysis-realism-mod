@@ -73,6 +73,37 @@ enum EOffHandSounds
 	eOHSound_LastSound				= 3
 };
 
+// Crysis Coop: the main hand's item, kept while the left hand does something
+// (picks up, throws). In a network game the server can remove it meanwhile:
+// a revive gives a new inventory, a client's whole inventory goes as its game
+// ends. The plain pointer the left hand kept then pointed at freed memory: the
+// companion's game crashed in EndPickUpItem as its hand came back from a
+// weapon (2026-11-04). The item's id goes with it and each use looks it up
+// first: gone, it is none (env COOP_TEST_OLD_OFFHAND=1: the plain pointer)
+bool CoopItemGone(const IItem* pItem, EntityId id);
+
+template <class T>
+class TCoopItemRef
+{
+public:
+	TCoopItemRef(): m_p(0), m_id(0) {}
+	explicit TCoopItemRef(T* p): m_p(p), m_id(p ? p->GetEntityId() : 0) {}
+	TCoopItemRef& operator=(T* p) { m_p = p; m_id = p ? p->GetEntityId() : 0; return *this; }
+	TCoopItemRef& operator=(const TCoopItemRef& other) { m_p = other.m_p; m_id = other.m_id; return *this; }
+	T* Get() const
+	{
+		if (m_p && CoopItemGone(m_p, m_id))
+			m_p = 0;
+		return m_p;
+	}
+	operator T*() const { return Get(); }
+	T* operator->() const { return Get(); }
+	EntityId Id() const { return m_id; }
+private:
+	mutable T* m_p;
+	EntityId m_id;
+};
+
 
 class COffHand : public CWeapon
 {
@@ -145,11 +176,23 @@ public:
 	bool EvaluateStateTransition(int requestedAction, int activationMode, int inputMethod);
 	bool PreExecuteAction(int requestedAction, int activationMode, bool forceSelect =false);
 	void CancelAction();
+	// Crysis Coop: the hand left halfway through picking an item up (the
+	// item gone meanwhile, a network turn) goes back after a while: until
+	// then the main weapon is held in one hand and can not be reloaded
+	void CoopWatchStuck(float frameTime);
 
 	void IgnoreCollisions(bool ignore, EntityId entityId=0);
 	void DrawNear(bool drawNear, EntityId entityId=0);
 	bool PerformPickUp();
 	int  CanPerformPickUp(CActor *pActor, IPhysicalEntity *pPhysicalEntity = NULL, bool getEntityInfo = false);
+	int  CanPerformPickUpSP(CActor *pActor, IPhysicalEntity *pPhysicalEntity, bool getEntityInfo);
+	// Crysis Coop: let go of the thing held in the left hand (a drop; the
+	// server said no, or takes it)
+	void CoopForceDrop();
+	// the thing in the left hand from the pick-up to the throw (GetHeldEntityId
+	// is 0 while it is picked up, thrown or swung)
+	EntityId CoopHeldId() const { return (m_currentState & (eOHS_PICKING | eOHS_HOLDING_OBJECT | eOHS_THROWING_OBJECT | eOHS_MELEE)) ? m_heldEntityId : 0; }
+	bool CoopHolding() const { return (m_currentState & eOHS_HOLDING_OBJECT) != 0; }
 	int  CheckItemsInProximity(Vec3 pos, Vec3 dir, bool getEntityInfo);
 
 	void UpdateCrosshairUsabilitySP();
@@ -224,6 +267,9 @@ private:
 
 	float					m_range;
 	float					m_pickingTimer;
+	float					m_coopStuckTime;
+	float					m_coopOneHandTime;
+	float					m_coopHandUpTime;
 	float					m_resetTimer;
 
 	int						m_usable;
@@ -236,8 +282,8 @@ private:
 
 	//Current state and pointers to actor main item(weapon) while offHand is selected
 	int						m_currentState;
-	CItem					*m_mainHand;
-	CWeapon				*m_mainHandWeapon;
+	TCoopItemRef<CItem>		m_mainHand;          // (Crysis Coop: kept with its id, see TCoopItemRef)
+	TCoopItemRef<CWeapon>	m_mainHandWeapon;
 	EntityId			m_prevMainHandId;
 
 	IRenderNode*  m_pRockRN;

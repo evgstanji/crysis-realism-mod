@@ -13,13 +13,16 @@ History:
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopMenu.h"
 #include <StlUtils.h>
 
 #include <IVideoPlayer.h>
 #include <time.h>
 
 #include "FlashMenuObject.h"
+#include "CoopSave.h"
 #include "FlashMenuScreen.h"
+#include "CoopAI.h"
 #include "IGameFramework.h"
 #include "IPlayerProfiles.h"
 #include "IUIDraw.h"
@@ -43,6 +46,7 @@ History:
 #include "LaptopUtil.h"
 #include "GameNetworkProfile.h"
 #include "SPAnalyst.h"
+#include "CoopHeap.h"
 
 //both are defined again in FlashMenuObjectOptions
 static const char* scuiControlCodePrefix = "@cc_"; // "@cc_"; // AlexL 03/04/2007: enable this when keys/controls are fully localized
@@ -536,6 +540,13 @@ bool CFlashMenuObject::OnInputEvent(const SInputEvent &rInputEvent)
 	if(gEnv->pSystem->IsEditor() || gEnv->pSystem->IsDedicated() || rInputEvent.keyId == eKI_SYS_Commit)
 		return false;
 
+	// Crysis Coop: the open co-op menu takes the keyboard
+	if(m_bUpdate && CoopMenu::OnKey(rInputEvent))
+		return true;
+	// in the game: the save / load keys save and load the co-op game
+	if(!m_bUpdate && CoopSave::OnGameKey(rInputEvent))
+		return true;
+
 	if(rInputEvent.deviceId==eDI_Mouse || rInputEvent.deviceId==eDI_Keyboard)
 	{
 		if(rInputEvent.state==eIS_Pressed)
@@ -838,7 +849,7 @@ bool CFlashMenuObject::OnInputEvent(const SInputEvent &rInputEvent)
 //////////////////////////////////////////////////////////////////////////
 bool CFlashMenuObject::OnInputEventUI( const SInputEvent &rInputEvent )
 {
-	if(gEnv->pConsole->GetStatus())
+	if(gEnv->pConsole->GetStatus() || CoopMenu::IsOpen())
 	{
 		return false;
 	}
@@ -950,9 +961,13 @@ void CFlashMenuObject::MP_ResetProgress(int iProgress)
 
 void CFlashMenuObject::OnLoadingStart(ILevelInfo *pLevel)
 {
+	CoopHeap::Check("a level starts loading");
+	CoopAI::OnLoadingStart(pLevel ? pLevel->GetName() : "");
+
 	m_bInLoading = true;
 
 	SAFE_HUD_FUNC(OnLoadingStart(pLevel));
+	CoopHeap::Check("level start: the HUD");
 
 	StopVideo();	//stop background video
 	StopTutorialVideo();
@@ -1116,13 +1131,15 @@ void CFlashMenuObject::OnLoadingStart(ILevelInfo *pLevel)
 
 bool CFlashMenuObject::ShouldIgnoreInGameEvent()
 {
-	return !gEnv->pSystem->IsEditor() && !gEnv->bMultiplayer && m_apFlashMenuScreens[MENUSCREEN_FRONTENDLOADING]->IsLoaded() && gEnv->pSystem->IsSerializingFile() != 1 && !g_pGame->IsReloading() && g_pGameCVars->hud_startPaused;
+	return !gEnv->pSystem->IsEditor() && !CoopAI::IsNetGame() && m_apFlashMenuScreens[MENUSCREEN_FRONTENDLOADING]->IsLoaded() && gEnv->pSystem->IsSerializingFile() != 1 && !g_pGame->IsReloading() && g_pGameCVars->hud_startPaused;
 }
 
 //-----------------------------------------------------------------------------------------------------
 
 void CFlashMenuObject::OnLoadingComplete(ILevel *pLevel)
 {
+	CoopAI::OnLoadingComplete();
+
 	SAFE_HUD_FUNC(OnLoadingComplete(pLevel));
 
 	if(gEnv->pSystem->IsEditor() || gEnv->pSystem->IsDedicated()) 
@@ -1140,7 +1157,7 @@ void CFlashMenuObject::OnLoadingComplete(ILevel *pLevel)
 
 	if (ShouldIgnoreInGameEvent())
 	{
-		if(!gEnv->bMultiplayer)
+		if(!CoopAI::IsNetGame())
 			g_pGame->GetIGameFramework()->PauseGame(true ,false);
 
 		m_bLoadingDone = true;
@@ -1166,6 +1183,7 @@ void CFlashMenuObject::OnLoadingError(ILevelInfo *pLevel, const char *error)
 
 void CFlashMenuObject::OnLoadingProgress(ILevelInfo *pLevel, int progressAmount)
 {
+	CoopHeap::Check("level loading progress");
 	if(m_bIsEndingGameContext || !m_bInLoading)
 		return;
 
@@ -1256,6 +1274,10 @@ void CFlashMenuObject::ShowInGameMenu(bool bShow)
 		else
 		{
 			DestroyIngameMenu();
+			// (the menu's ambience loop off with it: only HideInGameMenuNextFrame
+			// stopped it, and after a checkpoint loaded from the co-op menu it
+			// went on in the level, the user's game of 2026-10-21)
+			PlaySound(ESound_MenuAmbience, false);
 		}
 		m_repeatEvent = SInputEvent();
 	}
@@ -1285,7 +1307,7 @@ void CFlashMenuObject::ShowInGameMenu(bool bShow)
 			PlaySound(ESound_MenuAmbience);
 	}
 
-  if(!gEnv->bMultiplayer)
+  if(!CoopAI::IsNetGame())
 	  g_pGame->GetIGameFramework()->PauseGame(m_bUpdate,false);
 
 	// stop game music and trigger menu music *after* pausing the game
@@ -1327,7 +1349,7 @@ void CFlashMenuObject::HideInGameMenuNextFrame(bool bRestoreGameMusic)
 			PlaySound(ESound_MenuAmbience,false);
 		}
 
-		if(!gEnv->bMultiplayer)
+		if(!CoopAI::IsNetGame())
 			g_pGame->GetIGameFramework()->PauseGame(m_bUpdate,false);
 
 		SAFE_HUD_FUNC(SetInMenu(m_bUpdate));
@@ -1622,6 +1644,10 @@ bool CFlashMenuObject::IsOnScreen(EMENUSCREEN screen)
 
 void CFlashMenuObject::OnHardwareMouseEvent(int iX,int iY,EHARDWAREMOUSEEVENT eHardwareMouseEvent)
 {
+	// Crysis Coop: the co-op menu first
+	if(m_bUpdate && CoopMenu::OnMouse(iX, iY, eHardwareMouseEvent))
+		return;
+
 	if(HARDWAREMOUSEEVENT_LBUTTONDOUBLECLICK == eHardwareMouseEvent)
 	{
 		if(m_pCurrentFlashMenuScreen && m_pCurrentFlashMenuScreen->GetFlashPlayer())
@@ -2676,7 +2702,8 @@ bool CFlashMenuObject::Load()
 
 	m_apFlashMenuScreens[MENUSCREEN_FRONTENDLOADING] = new CFlashMenuScreen;
 
-	if(g_pGameCVars->g_skipIntro==1)
+	// Crysis Coop: -coop_skipintro (the test instances start with no window focus)
+	if(g_pGameCVars->g_skipIntro==1 || gEnv->pSystem->GetICmdLine()->FindArg(eCLAT_Pre, "coop_skipintro"))
 	{
 		m_stateEntryMovies = eEMS_Stop;
 	}
@@ -2956,6 +2983,10 @@ void CFlashMenuObject::OnPostUpdate(float fDeltaTime)
 
 	fDeltaTime = gEnv->pTimer->GetFrameTime(ITimer::ETIMER_UI);
 
+	// Crysis Coop: the co-op menu goes with the Flash menu
+	if(!m_bUpdate)
+		CoopMenu::OnMenuClosed();
+
 	if (ICVar* requireinputdevice = gEnv->pConsole->GetCVar("sv_requireinputdevice"))
 	{
 		if(!strcmpi(requireinputdevice->GetString(), "gamepad") && !m_iGamepadsConnected && !IsActive())
@@ -2964,7 +2995,7 @@ void CFlashMenuObject::OnPostUpdate(float fDeltaTime)
 
 	if(m_bLoadingDone) //might be necessary to re-pause
 	{
-		if(!gEnv->bMultiplayer && !g_pGame->GetIGameFramework()->IsGamePaused())
+		if(!CoopAI::IsNetGame() && !g_pGame->GetIGameFramework()->IsGamePaused())
 			g_pGame->GetIGameFramework()->PauseGame(true ,false);
 	}
 
@@ -3271,6 +3302,9 @@ void CFlashMenuObject::OnPostUpdate(float fDeltaTime)
 		{
 			m_pCurrentFlashMenuScreen->GetFlashPlayer()->Advance(fDeltaTime);
 			m_pCurrentFlashMenuScreen->GetFlashPlayer()->Render();
+			// Crysis Coop: the co-op panel over the main and in-game menu
+			if(m_pCurrentFlashMenuScreen == m_apFlashMenuScreens[MENUSCREEN_FRONTENDSTART] || m_pCurrentFlashMenuScreen == m_apFlashMenuScreens[MENUSCREEN_FRONTENDINGAME])
+				CoopMenu::RenderMenu(m_pCurrentFlashMenuScreen == m_apFlashMenuScreens[MENUSCREEN_FRONTENDINGAME]);
 		}
 	}
 	else if (m_nBlackGraceFrames > 0)
@@ -3602,7 +3636,11 @@ void CFlashMenuObject::OnSaveGame(ISaveGame* pSaveGame)
 		{
 			// check if it ends with '_levelstart.CRYSISJMSF'
 			const size_t len = strlen(saveGameName);
-			if (len > LEVELSTART_POSTFIX_LEN && strnicmp(saveGameName + len - LEVELSTART_POSTFIX_LEN, LEVELSTART_POSTFIX, LEVELSTART_POSTFIX_LEN) == 0)
+			// Crysis Coop: a co-op checkpoint takes the level's picture too: reading
+			// the screen back stalled the host's fullscreen game (2.4 s), and the
+			// co-op menu shows no thumbnails
+			if ((len > LEVELSTART_POSTFIX_LEN && strnicmp(saveGameName + len - LEVELSTART_POSTFIX_LEN, LEVELSTART_POSTFIX, LEVELSTART_POSTFIX_LEN) == 0)
+				|| CoopSave::IsCoopSaveName(saveGameName))
 			{
 				CryFixedStringT<256> path (pLevelInfo->GetPath());
 				path+='/';
@@ -3612,6 +3650,8 @@ void CFlashMenuObject::OnSaveGame(ISaveGame* pSaveGame)
 					bUseScreenShot = false;
 			}
 		}
+		if (CoopSave::IsCoopSaveName(saveGameName))
+			bUseScreenShot = false;
 	}
 
 	if (bUseScreenShot)
@@ -3783,7 +3823,7 @@ void CFlashMenuObject::OnActionEvent(const SActionEvent& event)
 		// we might have to re-pause the game here on early update so subsystem's don't get updated
 		if(gEnv->bEditor == false && m_bLoadingDone && g_pGameCVars->hud_startPaused)
 		{
-			if(!gEnv->bMultiplayer && !g_pGame->GetIGameFramework()->IsGamePaused())
+			if(!CoopAI::IsNetGame() && !g_pGame->GetIGameFramework()->IsGamePaused())
 				g_pGame->GetIGameFramework()->PauseGame(true ,false);
 		}
 		break;
@@ -3917,6 +3957,16 @@ void CFlashMenuObject::CloseWaitingScreen()
 			PlaySound(ESound_MenuAmbience,false);
 		}
 		g_pGame->GetIGameFramework()->PauseGame(false ,false);
+	}
+	// Crysis Coop: the loading screen's music ends in a coop game too (the
+	// network game kept it: the level played menu music till its first
+	// theme); a theme the level (or the save) set is left alone
+	else if(m_pMusicSystem && CoopAI::IsCoopSession())
+	{
+		const char* theme = m_pMusicSystem->GetTheme();
+		const char* mood = m_pMusicSystem->GetMood();
+		if((theme && !stricmp(theme, "menu")) || (mood && !stricmp(mood, "multiplayer_high")))
+			m_pMusicSystem->EndTheme(EThemeFade_FadeOut, 0, true);
 	}
 
 	if(m_apFlashMenuScreens[MENUSCREEN_FRONTENDLOADING]->IsLoaded())

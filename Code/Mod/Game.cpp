@@ -13,7 +13,14 @@
 *************************************************************************/
 #include "StdAfx.h"
 #include "Game.h"
+#include "CoopAgent.h"
 #include "GameCVars.h"
+#include "CoopAI.h"
+#include "CoopPak.h"
+#include "CoopHeap.h"
+#include "CoopRelay.h"
+#include "CoopSave.h"
+#include "CoopSound.h"
 #include "GameActions.h"
 #include "Menus/FlashMenuObject.h"
 #include "Menus/OptionsManager.h"
@@ -120,6 +127,8 @@ CGame::CGame()
 
 CGame::~CGame()
 {
+  CoopSound::GuardFailedSoundSystem(false);
+  CoopRelay::Shutdown();
   m_pFramework->EndGameContext();
   m_pFramework->UnregisterListener(this);
   ReleaseScriptBinds();
@@ -143,6 +152,10 @@ CGame::~CGame()
 bool CGame::Init(IGameFramework *pFramework)
 {
   LOADING_TIME_PROFILE_SECTION(GetISystem());
+	// (Crysis Coop: the engine's heap from the start, in the autotester's
+	// games: whole when the mod begins?)
+	CoopHeap::Check("the mod's Init begins");
+	CoopSound::GuardFailedSoundSystem(true);
 
 #ifdef GAME_DEBUG_MEM
 	DumpMemInfo("CGame::Init start");
@@ -155,7 +168,15 @@ bool CGame::Init(IGameFramework *pFramework)
 
 	RegisterConsoleVars();
 	RegisterConsoleCommands();
+	CoopHeap::Check("the game's console variables registered");
+	CoopAI::Init();
+	CoopHeap::Check("CoopAI::Init");
+	CoopAgent::Init();
+	CoopHeap::Check("CoopAgent::Init");
+	CoopPak::Init();
+	CoopHeap::Check("CoopPak::Init");
 	RegisterGameObjectEvents();
+	CoopHeap::Check("Init: game object events");
 
 	// Initialize static item strings
 	m_pItemStrings = new SItemStrings();
@@ -163,8 +184,10 @@ bool CGame::Init(IGameFramework *pFramework)
 	m_pItemSharedParamsList = new CItemSharedParamsList();
 
 	LoadActionMaps();
+	CoopHeap::Check("Init: action maps");
 
 	InitScriptBinds();
+	CoopHeap::Check("Init: script binds");
 
 	//load user levelnames for ingame text and savegames
 	XmlNodeRef lnames = GetISystem()->LoadXmlFile("Game/Scripts/GameRules/LevelNames.xml");
@@ -179,8 +202,10 @@ bool CGame::Init(IGameFramework *pFramework)
 		}
 	}
 
+	CoopHeap::Check("Init: level names");
   // Register all the games factory classes e.g. maps "Player" to CPlayer
   InitGameFactory(m_pFramework);
+	CoopHeap::Check("Init: game factory");
 
 	//FIXME: horrible, remove this ASAP
 	//gEnv->pPhysicalWorld->AddEventClient( EventPhysImpulse::id,OnImpulse,0 );  
@@ -189,9 +214,12 @@ bool CGame::Init(IGameFramework *pFramework)
 
 	string itemFolder = "scripts/entities/items/xml";
 	pFramework->GetIItemSystem()->Scan(itemFolder.c_str());
+	CoopHeap::Check("Init: item scan");
 	m_pWeaponSystem->Scan(itemFolder.c_str());
+	CoopHeap::Check("Init: weapon scan");
 
 	m_pOptionsManager = COptionsManager::CreateOptionsManager();
+	CoopHeap::Check("Init: options manager");
 
 	m_pSPAnalyst = new CSPAnalyst();
  
@@ -302,6 +330,7 @@ bool CGame::Init(IGameFramework *pFramework)
 	else
 		GameWarning("[GameProfiles]: PlayerProfileManager not available. Running without.");
 
+	CoopHeap::Check("Init: the profile");
 	m_pOptionsManager->SetProfileManager(m_pPlayerProfileManager);
 
 	// CLaptopUtil must be created before CFlashMenuObject as this one relies on it
@@ -328,7 +357,9 @@ bool CGame::Init(IGameFramework *pFramework)
 	if (!gEnv->pSystem->IsDedicated())
 	{
 		m_pFlashMenuObject = new CFlashMenuObject;
+		CoopHeap::Check("Init: the menu made");
 		m_pFlashMenuObject->Load();
+		CoopHeap::Check("Init: the menu loaded");
 	}
 
 	if (bIsFirstTime)
@@ -361,6 +392,7 @@ bool CGame::Init(IGameFramework *pFramework)
 	}
 
   m_pFramework->RegisterListener(this,"Game", FRAMEWORKLISTENERPRIORITY_GAME);
+	CoopHeap::Check("Init: the end");
 
 #ifdef GAME_DEBUG_MEM
 	DumpMemInfo("CGame::Init end");
@@ -369,12 +401,18 @@ bool CGame::Init(IGameFramework *pFramework)
 	return true;
 }
 
+void CoopCaptureOriginalFlowNodes(IFlowSystem* pFlow); // Nodes/CoopFlowNodes.cpp
+
 bool CGame::CompleteInit()
 {
+	CoopHeap::Check("CompleteInit begins");
 	// Initialize Game02 flow nodes
 
 	if (IFlowSystem *pFlow = m_pFramework->GetIFlowSystem())
 	{
+		// before the coop nodes replace CryAction's ones of the same name
+		CoopCaptureOriginalFlowNodes(pFlow);
+
 		CG2AutoRegFlowNodeBase *pFactory = CG2AutoRegFlowNodeBase::m_pFirst;
 
 		while (pFactory)
@@ -387,11 +425,22 @@ bool CGame::CompleteInit()
 #ifdef GAME_DEBUG_MEM
 	DumpMemInfo("CGame::CompleteInit");
 #endif
+	CoopHeap::Check("CGame::CompleteInit");
 	return true;
 }
 
 int CGame::Update(bool haveFocus, unsigned int updateFlags)
 {
+	// (Crysis Coop: the engine's heap, every frame before a level, in the
+	// autotester's games)
+	{
+		static int s_heapFrames = 0;
+		if (!gEnv->pGame || !g_pGame->GetIGameFramework()->GetClientActor())
+		{
+			++s_heapFrames;
+			CoopHeap::Check(s_heapFrames == 1 ? "the first frame" : "a frame before the level (menu, loading)");
+		}
+	}
 	bool bRun = m_pFramework->PreUpdate( true, updateFlags );
 	float frameTime = gEnv->pTimer->GetFrameTime();
 
@@ -401,9 +450,16 @@ int CGame::Update(bool haveFocus, unsigned int updateFlags)
 
 		m_pBulletTime->Update();
 		m_pSoundMoods->Update();
+
+		CoopAI::Update(frameTime);
+		CoopPak::Update();
+		CoopAgent::Update(frameTime);
 	}
 
 	m_pFramework->PostUpdate( true, updateFlags );
+	CoopAI::AfterFrameworkUpdate();
+	CoopAgent::EndFrame();
+	CoopSound::Update(haveFocus);
 
 	if(m_inDevMode != gEnv->pSystem->IsDevMode())
 	{
@@ -562,8 +618,12 @@ void CGame::OnSaveGame(ISaveGame* pSaveGame)
 		pSaveGame->AddMetadata("ModVersion", info.m_version);
 	}
 
-	//write file to profile
-	if(m_pPlayerProfileManager)
+	CoopSave::OnEngineSave(pSaveGame->GetFileName());
+	if (CoopSave::MarkSaveDone(pSaveGame->GetFileName()))
+		pSaveGame->AddMetadata("CoopSaveDone", 1);
+
+	//write file to profile (a coop checkpoint is not the single player's last save)
+	if(m_pPlayerProfileManager && !CoopSave::IsCoopSaveName(pSaveGame->GetFileName()))
 	{
 		const char* saveGameFolder = m_pPlayerProfileManager->GetSharedSaveGameFolder();
 		const bool bSaveGameFolderShared = saveGameFolder && *saveGameFolder;
@@ -589,6 +649,8 @@ void CGame::OnSaveGame(ISaveGame* pSaveGame)
 
 void CGame::OnLoadGame(ILoadGame* pLoadGame)
 {
+	CoopAI::ResetHitchTimer();
+	CoopSave::OnEngineLoad(pLoadGame);
 	int difficulty = g_pGameCVars->g_difficultyLevel;
 	pLoadGame->GetMetadata("sp_difficulty", difficulty);
 	if(difficulty != g_pGameCVars->g_difficultyLevel)
@@ -630,6 +692,11 @@ void CGame::OnActionEvent(const SActionEvent& event)
   {
   case  eAE_channelDestroyed:
     GameChannelDestroyed(event.m_value == 1);
+    break;
+  case eAE_disconnected:
+    CoopAgent::OnDisconnected(event.m_value);
+    CoopAI::OnGameEnded();
+    CoopRelay::OnDisconnected(event.m_value, event.m_description);
     break;
 	case eAE_serverIp:
 		if(gEnv->bServer && GetServerSynchedStorage())
@@ -795,7 +862,7 @@ void CGame::CheckReloadLevel()
 	if(!m_bReload)
 		return;
 
-	if(GetISystem()->IsEditor() || gEnv->bMultiplayer)
+	if(GetISystem()->IsEditor() || CoopAI::IsNetGame())
 	{
 		if(m_bReload)
 			m_bReload = false;
@@ -949,7 +1016,7 @@ const string& CGame::GetLastSaveGame(string &levelName)
 			const int nSaveGames = pSGE->GetCount();
 			for (int i=0; i<nSaveGames; ++i)
 			{
-				if (pSGE->GetDescription(i, desc))
+				if (pSGE->GetDescription(i, desc) && !CoopSave::IsCoopSaveName(desc.name))
 				{
 					if (desc.metaData.saveTime > curLatestTime)
 					{

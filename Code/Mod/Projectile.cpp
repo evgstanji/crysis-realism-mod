@@ -14,6 +14,7 @@ History:
 #include "Game.h"
 #include "GameCVars.h"
 #include "Projectile.h"
+#include "CoopAI.h"
 #include "Bullet.h"
 #include "WeaponSystem.h"
 #include "ISerialize.h"
@@ -592,6 +593,16 @@ void CProjectile::Launch(const Vec3 &pos, const Vec3 &dir, const Vec3 &velocity,
 
 	m_last = pos;
 
+	// Crysis Coop testing (coop_test_shottrace 1): a joined player's own
+	// shots in its game, where each leaves and where it goes (bursts at a
+	// gunner behind a mounted gun reached the server once in 27, 2026-10-24)
+	static ICVar* pShotTrace = gEnv->pConsole->GetCVar("coop_test_shottrace");
+	if (pShotTrace && pShotTrace->GetIVal() && !gEnv->bServer && !IsRemote() && m_ownerId && m_ownerId == g_pGame->GetIGameFramework()->GetClientActorId())
+	{
+		const Vec3 d = dir.GetNormalizedSafe();
+		CryLogAlways("[CoopBullet] %s leaves %.2f %.2f %.2f dir %.4f %.4f %.4f", GetEntity()->GetClass()->GetName(), pos.x, pos.y, pos.z, d.x, d.y, d.z);
+	}
+
 	// Attach effect when fired (not first update)
 	if (m_trailEffectId<0)
 		TrailEffect(true);
@@ -717,6 +728,14 @@ void CProjectile::SetTracked(bool tracked)
 void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3 &normal, const Vec3 &vel, EntityId targetId)
 {
 	const SExplosionParams* pExplosionParams = m_pAmmoParams->pExplosion;
+	// Crysis Coop: for the log, where a player's grenade goes off
+	if (pExplosionParams && gEnv->bServer && CoopAI::IsCoopSession())
+		if (IActor* pOwner = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(m_ownerId))
+			if (pOwner->IsPlayer())
+			{
+				const Vec3 at = pos.IsZero() ? GetEntity()->GetWorldPos() : pos;
+				CryLogAlways("[CoopAnim] %s's %s goes off at (%.1f, %.1f, %.1f)", pOwner->GetEntity()->GetName(), GetEntity()->GetClass()->GetName(), at.x, at.y, at.z);
+			}
 	if (pExplosionParams)
 	{
 		Vec3 dir(0,0,1);

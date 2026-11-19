@@ -12,6 +12,8 @@
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
+#include "CoopRevive.h"
 #include <StringUtils.h>
 #include "Game.h"
 #include "GameCVars.h"
@@ -1036,11 +1038,33 @@ IEntity *CActor::LinkToVehicle(EntityId vehicleId)
 {
 	// did this link actually change, or are we just re-linking?
 	bool changed=((m_linkStats.linkID!=vehicleId)||gEnv->pSystem->IsSerializingFile())?true:false;
+	const EntityId leftVehicleId = m_linkStats.linkID;
 
 	m_linkStats = SLinkStats(vehicleId,LINKED_VEHICLE);
-	
+
 	IVehicle *pVehicle = m_linkStats.GetLinkedVehicle();
 	IEntity *pLinked = pVehicle?pVehicle->GetEntity():NULL;
+
+	// Crysis Coop diagnostics: who ends up in which vehicle seat on the server
+	if (gEnv->bServer && changed)
+	{
+		IVehicleSeat *pSeat = pVehicle ? pVehicle->GetSeatForPassenger(GetEntityId()) : NULL;
+		CryLogAlways("[CoopVeh] %s %s vehicle %s seat %s (driver=%d)",
+			GetEntity()->GetName(), pLinked ? "entered" : "left",
+			pLinked ? pLinked->GetName() : "-",
+			pSeat ? pSeat->GetSeatName() : "-",
+			pSeat ? (int)pSeat->IsDriver() : 0);
+	}
+	if (changed && !pLinked && gEnv->bServer && !IsPlayer())
+		CoopAI::OnAIExitedVehicle(GetEntityId());
+	if (changed && !pLinked && gEnv->bServer && IsPlayer() && leftVehicleId)
+		CoopAI::OnPlayerExitedVehicle(GetEntityId(), leftVehicleId);
+	if (changed && CoopAI::TraceOn())
+	{
+		IVehicleSeat *pSeat = pVehicle ? pVehicle->GetSeatForPassenger(GetEntityId()) : NULL;
+		CoopAI::Trace("LINK %s %s vehicle %s seat %s hp=%d", GetEntity()->GetName(), pLinked ? "entered" : "left",
+			pLinked ? pLinked->GetName() : "-", pSeat ? pSeat->GetSeatName() : "-", (int)GetHealth());
+	}
   
 	if (m_pAnimatedCharacter)
 	{
@@ -1062,7 +1086,7 @@ IEntity *CActor::LinkToVehicle(EntityId vehicleId)
 		{
 			if(enabled)
 			{
-				if (changed)
+				if (changed && !((CoopAI::DebugFlags() & 2) && !IsPlayer()))
 					GetGameObject()->SetAspectProfile(eEA_Physics, eAP_Linked);
 			}
 			else if(IPhysicalEntity *pPhys = GetEntity()->GetPhysics())
@@ -1778,6 +1802,7 @@ void CActor::SetMaxHealth( int maxHealth )
 
 void CActor::Kill()
 {
+	CoopAI::OnActorKilling(GetEntity());
 	if (m_pAnimatedCharacter)
 		m_pAnimatedCharacter->SetParams( m_pAnimatedCharacter->GetParams().ModifyFlags(0,eACF_EnableMovementProcessing));
 
@@ -1793,6 +1818,14 @@ void CActor::Kill()
 	}
 
 	RequestFacialExpression( NULL );
+
+	// Crysis Coop: the clients learn of an AI soldier's death only from his
+	// health and his ragdoll physics; one sitting in a vehicle has no physics
+	// of his own and stayed in his seat looking alive there (the seat never
+	// heard of his death). They get the kill itself, as players do.
+	if (gEnv->bServer && gEnv->bMultiplayer && !IsPlayer() && CoopAI::IsCoopSession() && CoopAI::IsNetBound(GetEntityId()))
+		GetGameObject()->InvokeRMI(ClSimpleKill(), NoParams(), eRMI_ToRemoteClients);
+	CoopAI::OnActorKilled(GetEntity(), GetLinkedVehicle() != 0);
 }
 
 void CActor::SetParams(SmartScriptTable &rTable,bool resetFirst)
@@ -2015,6 +2048,7 @@ bool CActor::SetAspectProfile( EEntityAspects aspect, uint8 profile )
 		m_currentPhysProfile = profile;
 	}
 
+	if (!res && aspect == eEA_Physics) CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, true, -1);
 	return res;
 }
 
@@ -2032,8 +2066,143 @@ void CActor::ProfileChanged( uint8 newProfile )
 	}
 }
 
+// Crysis Coop testing (coop_test_physnet <entity name>, each machine its
+// own): that entity's physics aspect as this machine writes (server) or
+// reads (client) it, and once a second where its entity and its physics are
+static bool CoopTestPhysNetTraced(IEntity* pEntity)
+{
+	static ICVar* pVar = 0;
+	if (!pVar && gEnv->pConsole)
+		pVar = gEnv->pConsole->GetCVar("coop_test_physnet");
+	const char* name = pVar ? pVar->GetString() : 0;
+	return name && *name && pEntity && !stricmp(name, pEntity->GetName());
+}
+
+static Vec3 CoopPhysPos(IPhysicalEntity* pPE)
+{
+	pe_status_pos sp;
+	if (pPE && pPE->GetStatus(&sp))
+		return sp.pos;
+	return Vec3(ZERO);
+}
+
+// Crysis Coop (client): a snapshot that puts another player's or soldier's
+// copy somewhere else (the server jumped him: MovePlayer, a scene, a script)
+// moves only the copy's physics. The entity follows its physics on a physics
+// step, and a sleeping copy does not step: the companion's game kept the host
+// 456 m off where he had stood before the jump while the copy's physics was
+// already on the new spot. The entity is put where its physics is, once the
+// snapshot has moved it (now and then a frame after the read: the copy is
+// checked for a second, CoopFollowPendingPhysics)
+namespace
+{
+	struct SCoopFollow { EntityId id; Vec3 before; float time; };
+	SCoopFollow s_coopFollow[32];
+}
+
+static bool CoopFollowEnabled()
+{
+	static ICVar* pVar = 0;
+	if (!pVar && gEnv->pConsole)
+		pVar = gEnv->pConsole->GetCVar("coop_net_follow_physics");
+	return !pVar || pVar->GetIVal();
+}
+
+// true when nothing is left to wait for (an awake copy's steps move its entity)
+static bool CoopFollowSleepingPhysics(IEntity* pEntity, IPhysicalEntity* pPE, const Vec3& before)
+{
+	pe_status_awake sa;
+	if (!pPE)
+		return false;
+	// (a copy in a vehicle seat is where its seat puts it: a seated host's copy
+	// was put 670 m up after a checkpoint load, 2026-11-02)
+	if (pEntity->GetParent() && !getenv("COOP_TEST_OLD_REVIVE"))
+		return true;
+	if (pPE->GetStatus(&sa))
+		return true;
+	const Vec3 p = CoopPhysPos(pPE);
+	if (p.IsZero() || p.GetDistance(before) < 0.01f)
+		return false;
+	const float d = p.GetDistance(pEntity->GetWorldPos());
+	if (d >= 0.1f)
+	{
+		if (d >= 1.0f)
+			CryLogAlways("[CoopNet] %s put %.0f m away by the server (%.0f,%.0f,%.0f): this game's copy follows its sleeping physics", pEntity->GetName(), d, p.x, p.y, p.z);
+		pEntity->SetPos(p, ENTITY_XFORM_PHYSICS_STEP);
+	}
+	return true;
+}
+
+static void CoopNoteSnapshotRead(IEntity* pEntity, IPhysicalEntity* pPE, const Vec3& before)
+{
+	if (!CoopFollowEnabled())
+		return;
+	const EntityId id = pEntity->GetId();
+	const float now = gEnv->pTimer->GetCurrTime();
+	SCoopFollow* pFree = 0;
+	SCoopFollow* pOldest = &s_coopFollow[0];
+	for (int i = 0; i < 32; ++i)
+	{
+		SCoopFollow& e = s_coopFollow[i];
+		if (e.id == id)
+		{
+			// (still waiting since an earlier read: from where it was then)
+			if (now - e.time > 1.0f)
+				e.before = before;
+			if (CoopFollowSleepingPhysics(pEntity, pPE, e.before))
+				e.id = 0;
+			else
+				e.time = now;
+			return;
+		}
+		if (!e.id || now - e.time > 1.0f)
+			pFree = pFree ? pFree : &e;
+		if (e.time < pOldest->time)
+			pOldest = &e;
+	}
+	if (CoopFollowSleepingPhysics(pEntity, pPE, before))
+		return;
+	SCoopFollow& e = pFree ? *pFree : *pOldest;
+	e.id = id;
+	e.before = before;
+	e.time = now;
+}
+
+// (client, each frame from the copy's CPlayer::Update)
+void CoopFollowPendingPhysics(IEntity* pEntity)
+{
+	const EntityId id = pEntity->GetId();
+	for (int i = 0; i < 32; ++i)
+	{
+		SCoopFollow& e = s_coopFollow[i];
+		if (e.id != id)
+			continue;
+		if (gEnv->pTimer->GetCurrTime() - e.time > 1.0f || CoopFollowSleepingPhysics(pEntity, pEntity->GetPhysics(), e.before))
+			e.id = 0;
+		return;
+	}
+}
+
+void CoopTestPhysNetSample(IEntity* pEntity, float frameTime)
+{
+	static float s_t = 0.0f;
+	if (!CoopTestPhysNetTraced(pEntity) || (s_t += frameTime) < 1.0f)
+		return;
+	s_t = 0.0f;
+	IPhysicalEntity* pPE = pEntity->GetPhysics();
+	const Vec3 e = pEntity->GetWorldPos();
+	const Vec3 p = CoopPhysPos(pPE);
+	pe_status_awake sa;
+	pe_status_living sl;
+	const int living = pPE && pPE->GetType() == PE_LIVING && pPE->GetStatus(&sl);
+	CryLogAlways("[CoopPhysNet] %s %s: entity (%.2f,%.2f,%.2f) physics (%.2f,%.2f,%.2f) type %d awake %d%s", gEnv->bServer ? "server" : "client", pEntity->GetName(),
+		e.x, e.y, e.z, p.x, p.y, p.z, pPE ? pPE->GetType() : -1, pPE ? pPE->GetStatus(&sa) : -1,
+		living ? (sl.bFlying ? " flying" : " on ground") : "");
+}
+
 bool CActor::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, int pflags )
 {
+	CoopNetSerTrace(GetEntity(), (int)aspect, (int)profile, ser.IsReading());
 	if (aspect == eEA_Physics)
 	{
 		uint8 currentProfile = 255;
@@ -2063,7 +2232,7 @@ bool CActor::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile,
 			return true;
 			break;
 		default:
-			return false;
+			{ CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, ser.IsReading(), __LINE__); return false; }
 		}
 
 		// TODO: remove this when craig fixes it in the network system
@@ -2086,20 +2255,41 @@ bool CActor::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile,
 			return true;
 
 		IEntityPhysicalProxy * pEPP = (IEntityPhysicalProxy *) GetEntity()->GetProxy(ENTITY_PROXY_PHYSICS);
+		const bool trace = CoopTestPhysNetTraced(GetEntity());
 		if (ser.IsWriting())
 		{
 			if (!pEPP || !pEPP->GetPhysicalEntity() || pEPP->GetPhysicalEntity()->GetType() != type)
 			{
+				if (trace)
+					CryLogAlways("[CoopPhysNet] write %s profile %d: garbage (physics type %d, wanted %d)", GetEntity()->GetName(), (int)profile, pEPP && pEPP->GetPhysicalEntity() ? pEPP->GetPhysicalEntity()->GetType() : -1, (int)type);
 				gEnv->pPhysicalWorld->SerializeGarbageTypedSnapshot( ser, type, 0 );
 				return true;
 			}
 		}
-		else if (!pEPP)
+		else if (!pEPP || !pEPP->GetPhysicalEntity() || pEPP->GetPhysicalEntity()->GetType() != type)
 		{
-			return false;
+			// Crysis Coop: the local physics may not match the server's yet
+			// (not physicalized, ragdoll, sleeping...); consume the snapshot
+			// exactly as the writer produced it instead of desynchronising
+			// the rest of the packet
+			if (trace)
+				CryLogAlways("[CoopPhysNet] read %s profile %d: skipped (physics type %d, wanted %d)", GetEntity()->GetName(), (int)profile, pEPP && pEPP->GetPhysicalEntity() ? pEPP->GetPhysicalEntity()->GetType() : -1, (int)type);
+			gEnv->pPhysicalWorld->SerializeGarbageTypedSnapshot( ser, type, 0 );
+			return true;
 		}
 
+		const bool follow = ser.IsReading() && !gEnv->bServer && !IsClient() && type == PE_LIVING;
+		const Vec3 physBefore = trace || follow ? CoopPhysPos(pEPP->GetPhysicalEntity()) : Vec3(ZERO);
 		pEPP->SerializeTyped( ser, type, pflags );
+		if (follow)
+			CoopNoteSnapshotRead(GetEntity(), pEPP->GetPhysicalEntity(), physBefore);
+		if (trace)
+		{
+			const Vec3 a = CoopPhysPos(pEPP->GetPhysicalEntity());
+			const Vec3 e = GetEntity()->GetWorldPos();
+			CryLogAlways("[CoopPhysNet] %s %s profile %d flags 0x%x: physics (%.2f,%.2f,%.2f) -> (%.2f,%.2f,%.2f), entity (%.2f,%.2f,%.2f)", ser.IsReading() ? "read" : "write",
+				GetEntity()->GetName(), (int)profile, pflags, physBefore.x, physBefore.y, physBefore.z, a.x, a.y, a.z, e.x, e.y, e.z);
+		}
 	}
 
 	return true;
@@ -2985,6 +3175,13 @@ EntityId CActor::NetGetCurrentItem() const
 //------------------------------------------------------------------------
 void CActor::NetSetCurrentItem(EntityId id)
 {	
+	// (Crysis Coop: a player's weapon change from its own game arriving
+	// after the seat put its weapon away here - the enter and the item
+	// update are not ordered - drew it again in the seat, a rifle held at
+	// the boat's machine gun. Every game puts it away in the seat and takes
+	// it out when he gets out)
+	if (id && IsPlayer() && GetLinkedVehicle())
+		return;
 	SelectItem(id, false);
 }
 
@@ -3220,6 +3417,23 @@ void CActor::NetReviveAt(const Vec3 &pos, const Quat &rot, int teamId)
 		if (IVehicleSeat *pSeat=pVehicle->GetSeatForPassenger(GetEntityId()))
 			pSeat->Exit(false);
 	}
+	// Crysis Coop: linked to a vehicle no seat of which holds him: let go of it
+	// (Revive drops the link but not the attachment: he would ride with it)
+	if (GetLinkedVehicle() && !GetLinkedVehicle()->GetSeatForPassenger(GetEntityId()) && gEnv->bMultiplayer && !gEnv->bServer && !getenv("COOP_TEST_OLD_REVIVE"))
+		LinkToVehicle(0);
+	// Crysis Coop: a seat that holds him with no link to its vehicle (see
+	// NetReviveInVehicle) lets him go too: it would hold him for good
+	else if (!GetLinkedVehicle() && gEnv->bMultiplayer && !gEnv->bServer && !getenv("COOP_TEST_OLD_REVIVE"))
+	{
+		IVehicleIteratorPtr pVehicles = m_pGameFramework->GetIVehicleSystem()->CreateVehicleIterator();
+		while (IVehicle *pHolder = pVehicles->Next())
+			if (IVehicleSeat *pSeat = pHolder->GetSeatForPassenger(GetEntityId()))
+			{
+				CryLogAlways("[CoopVeh] %s: seat %s of %s held him with no link to it: let go", GetEntity()->GetName(), pSeat->GetSeatName(), pHolder->GetEntity()->GetName());
+				pSeat->Exit(false, true);
+				break;
+			}
+	}
 
 	// stop using any mounted weapons before reviving
 	CItem *pItem=static_cast<CItem *>(GetCurrentItem());
@@ -3286,6 +3500,21 @@ void CActor::NetReviveInVehicle(EntityId vehicleId, int seatId, int teamId)
 	m_teamId=teamId;
 	g_pGame->GetGameRules()->OnReviveInVehicle(this, vehicleId, seatId, m_teamId);
 
+	// Crysis Coop: a seat holding him on a client lets him go before the revive
+	// (Revive drops his link to the vehicle, and such a seat refuses his Enter:
+	// he was out of it in this game for good while the seat kept him - the AI
+	// companion never got into the host's tank again after a checkpoint load,
+	// 2026-11-02; also another seat of a vehicle he sat in before the load,
+	// whose later update would take him out of this one).
+	// COOP_TEST_OLD_REVIVE=1 in the environment: as before
+	if (gEnv->bMultiplayer && !gEnv->bServer && !getenv("COOP_TEST_OLD_REVIVE"))
+	{
+		IVehicleIteratorPtr pVehicles = m_pGameFramework->GetIVehicleSystem()->CreateVehicleIterator();
+		while (IVehicle *pHolder = pVehicles->Next())
+			if (IVehicleSeat *pSeat = pHolder->GetSeatForPassenger(GetEntityId()))
+				pSeat->Exit(false, true);
+	}
+
 	Revive();
 
 	// fix our physicalization, since it's need for some vehicle stuff, and it will be set correctly before the end of the frame
@@ -3349,7 +3578,20 @@ void CActor::NetKill(EntityId shooterId, uint16 weaponClassId, int damage, int m
 
 	bool ranked=pHUD->GetPlayerRank(shooterId)!=0 || pHUD->GetPlayerRank(GetEntityId())!=0;
 
-	if(IsClient() && gEnv->bMultiplayer && shooterId != GetEntityId() && g_pGameCVars->g_deathCam != 0)
+	// Crysis Coop: a player who goes down watches a teammate who stands (through
+	// his eyes, PlayerView; CoopRevive keeps it one who stands), not the soldier
+	// who shot him; with nobody standing, his own body
+	if(IsClient() && gEnv->bMultiplayer && CoopAI::IsCoopSession())
+	{
+		const EntityId watch = CoopRevive::TeammateToWatch(GetEntityId());
+		SetSpectatorTarget(watch);
+		IEntity* pWatch = watch ? gEnv->pEntitySystem->GetEntity(watch) : 0;
+		CryLogAlways("[CoopRevive] down: watching %s", pWatch ? pWatch->GetName() : "the own body");
+		if(g_pGame->GetGameRules()->GetTeam(shooterId) != g_pGame->GetGameRules()->GetTeam(GetEntityId()) && shooterId != GetEntityId()
+			&& g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(shooterId))
+			SAFE_HUD_FUNC(GetTagNames()->AddEnemyTagName(shooterId));
+	}
+	else if(IsClient() && gEnv->bMultiplayer && shooterId != GetEntityId() && g_pGameCVars->g_deathCam != 0)
 	{
 		// use the spectator target to store who killed us (used for the MP death cam - not quite spectator mode but similar...).
 		if(g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(shooterId))

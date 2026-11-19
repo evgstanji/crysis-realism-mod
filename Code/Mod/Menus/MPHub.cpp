@@ -14,6 +14,8 @@
 
 
 #include "Game.h"
+#include "CoopRelay.h"
+#include "CoopMenu.h"
 #include "IGameFramework.h"
 #include "IPlayerProfiles.h"
 #include "OptionsManager.h"
@@ -388,7 +390,10 @@ bool CMPHub::HandleFSCommand(const char* pCmd, const char* pArgs)
 		}
     break;
   case eGUC_quickGame:
-    OnQuickGame();
+    // Crysis Coop: Network > Quick game is the co-op game now (the
+    // multiplayer servers are gone)
+    if(!CoopMenu::OnQuickGame())
+      OnQuickGame();
     break;
   case eGUC_back:
     if(m_quickGame)
@@ -460,7 +465,11 @@ void CMPHub::OnUIEvent(const SUIEvent& event)
   switch(event.event)
   {
   case eUIE_disconnect:
-    if(int(eDC_NubDestroyed) == event.param)
+    // Crysis Coop: the host restarts his game (a checkpoint, a new game):
+    // this player joins again by himself, no error
+    if(CoopRelay::HandlesDisconnect())
+      ;
+    else if(int(eDC_NubDestroyed) == event.param)
     {
        if(!gEnv->bServer)
 				 ShowError("@ui_menu_disconnect_ServerQuit");

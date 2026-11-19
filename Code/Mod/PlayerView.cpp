@@ -28,6 +28,8 @@ History:
 #include "Weapon.h"
 #include "WeaponSystem.h"
 #include "Single.h"
+#include "CoopAI.h"
+#include "HUD/HUD.h"
 
 #include <IViewSystem.h>
 #include <IItemSystem.h>
@@ -235,7 +237,13 @@ void CPlayerView::ViewPreProcess(const CPlayer &rPlayer,SViewParams &viewParams,
 //--------------------------------------------------------------------------
 void CPlayerView::ViewProcess(SViewParams &viewParams)
 {
-	if(m_in.stats_spectatorMode == 0 && m_in.stats_spectatorTarget && gEnv->bMultiplayer && m_in.health <= 0 && g_pGameCVars->g_deathCam != 0)
+	// Crysis Coop: a player waiting to spawn (or dead) sees through his
+	// target's eyes (ViewSpectatorTarget), not the death cam over his head
+	if(m_in.stats_spectatorTarget && m_in.health <= 0 && CoopAI::IsCoopSession())
+	{
+		ViewSpectatorTarget(viewParams);
+	}
+	else if(m_in.stats_spectatorMode == 0 && m_in.stats_spectatorTarget && gEnv->bMultiplayer && m_in.health <= 0 && g_pGameCVars->g_deathCam != 0)
 	{
 			ViewFirstThirdSharedPre(viewParams);
 			ViewDeathCamTarget(viewParams);
@@ -854,12 +862,111 @@ void CPlayerView::ViewFirstPerson(SViewParams &viewParams)
 		}
 }
 
+// Crysis Coop: the local player's camera in a vehicle seat. A seat's third
+// person view in the network game may stop following the vehicle: it stays
+// where it was (the user could not see himself), or at the map's origin under
+// the sea after a checkpoint (grey, the sound of water). The view is then
+// updated by hand; if that does not bring it back, the seat goes back to a
+// view that has a place (first person). A view newly taken starts behind
+// the vehicle.
+static void CoopVehicleCamera(IVehicle* pVehicle, EntityId me, SViewParams &viewParams)
+{
+	static EntityId s_vehicle = 0;
+	static IVehicleSeat* s_seat = 0;
+	static TVehicleViewId s_viewId = InvalidVehicleViewId;
+	static Vec3 s_cam(ZERO), s_veh(ZERO);
+	static float s_stuckFor = 0.0f, s_loggedAt = -100.0f;
+	static int s_byHand = 0, s_frames = 0;
+	static bool s_manual = false;	// the engine left this view: updated here every frame
+
+	IVehicleSeat* pSeat = pVehicle->GetSeatForPassenger(me);
+	if (!pSeat)
+		return;
+	const TVehicleViewId viewId = pSeat->GetCurrentView();
+	IVehicleView* pView = pSeat->GetView(viewId);
+	const Vec3 vehPos = pVehicle->GetEntity()->GetWorldPos();
+	const float dt = max(gEnv->pTimer->GetFrameTime(), 0.001f);
+	const float now = gEnv->pTimer->GetCurrTime();
+
+	if (s_vehicle != pVehicle->GetEntityId() || s_seat != pSeat || s_viewId != viewId)
+	{
+		s_vehicle = pVehicle->GetEntityId();
+		s_seat = pSeat;
+		s_viewId = viewId;
+		s_stuckFor = 0.0f;
+		s_manual = false;
+		if (pView && pView->IsThirdPerson())
+		{
+			pView->ResetPosition();
+			pView->Update(dt);
+			pVehicle->UpdateView(viewParams, me);
+		}
+	}
+	else if (pView && pView->IsThirdPerson())
+	{
+		++s_frames;
+		// standing still while the vehicle moves, or far from it
+		const bool still = viewParams.position.GetSquaredDistance(s_cam) < sqr(0.001f) && vehPos.GetSquaredDistance(s_veh) > sqr(0.01f);
+		if (s_manual || still || viewParams.position.GetDistance(vehPos) > 30.0f)
+		{
+			const Vec3 was = viewParams.position;
+			const char* why = still ? "stood still" : (was.GetDistance(vehPos) > 30.0f ? "was far" : "is left by the engine");
+			const bool wasManual = s_manual;
+			pView->Update(dt);
+			pVehicle->UpdateView(viewParams, me);
+			const bool fixed = viewParams.position.GetSquaredDistance(was) > sqr(0.001f) && viewParams.position.GetDistance(vehPos) <= 30.0f;
+			s_stuckFor = fixed || s_manual ? 0.0f : s_stuckFor + dt;
+			if (fixed)
+				s_manual = true;
+			++s_byHand;
+			if (now - s_loggedAt > (wasManual ? 30.0f : 5.0f))
+			{
+				CryLogAlways("[Coop] %s's third person camera in %s %s (%.0f m off): updated by hand (%d of %d frames), %s", pVehicle->GetEntity()->GetName(),
+					pSeat->GetSeatName(), why, was.GetDistance(vehPos), s_byHand, s_frames, fixed || s_manual ? "follows again" : "still stuck");
+				s_loggedAt = now;
+				s_byHand = s_frames = 0;
+			}
+		}
+		else
+			s_stuckFor = 0.0f;
+	}
+
+	if (s_stuckFor > 1.0f || viewParams.position.GetDistance(vehPos) > 50.0f)
+	{
+		TVehicleViewId first = viewId;
+		for (TVehicleViewId id = pSeat->GetNextView(viewId); id != viewId && id != InvalidVehicleViewId; id = pSeat->GetNextView(id))
+			if (IVehicleView* pOther = pSeat->GetView(id))
+				if (!pOther->IsThirdPerson())
+				{
+					first = id;
+					break;
+				}
+		if (now - s_loggedAt > 5.0f || s_stuckFor > 1.0f)
+		{
+			s_loggedAt = now;
+			CryLogAlways("[Coop] %s's camera in %s was %.0f m off (view %d): view %d now", pVehicle->GetEntity()->GetName(),
+				pSeat->GetSeatName(), viewParams.position.GetDistance(vehPos), (int)viewId, (int)first);
+		}
+		s_stuckFor = 0.0f;
+		if (first != viewId && pSeat->SetView(first))
+		{
+			s_viewId = first;
+			pVehicle->UpdateView(viewParams, me);
+		}
+	}
+
+	s_cam = viewParams.position;
+	s_veh = vehPos;
+}
+
 void CPlayerView::ViewVehicle(SViewParams &viewParams)
 {
 	if (m_in.pVehicle)
 	{
 		m_in.pVehicle->UpdateView(viewParams, m_in.entityId);
 		viewParams.viewID = 2;		
+		if (CoopAI::IsCoopSession() && m_in.entityId == g_pGame->GetIGameFramework()->GetClientActorId())
+			CoopVehicleCamera(m_in.pVehicle, m_in.entityId, viewParams);
 	}
 }
 
@@ -868,6 +975,135 @@ void CPlayerView::ViewSpectatorTarget(SViewParams &viewParams)
 	CActor* pTarget = (CActor*)g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(m_in.stats_spectatorTarget);
 	if(!pTarget)
 		return;
+
+	// Crysis Coop: a player waiting to spawn (the host is still in his intro)
+	// sees through the host's eyes. The orbit camera hung over his head
+	// looking straight down while the host lay in a scripted wake-up (a
+	// cutscene played from the host's own eyes, without a camera of its own).
+	// Crysis Coop: a downed player whose teammate rides a vehicle follows the
+	// vehicle from behind and above (the orbit camera below got stuck or flew
+	// off with a vehicle)
+	if (CoopAI::IsCoopSession() && pTarget->IsPlayer() && pTarget->GetLinkedVehicle() && m_in.stats_spectatorMode == 0)
+	{
+		IEntity* pVehicleEntity = pTarget->GetLinkedVehicle()->GetEntity();
+		const Matrix34& vtm = pVehicleEntity->GetWorldTM();
+		AABB box;
+		pVehicleEntity->GetLocalBounds(box);
+		const float size = max(3.0f, (box.max - box.min).GetLength());
+		Vec3 flat = vtm.GetColumn1();
+		flat.z = 0;
+		flat.NormalizeSafe(Vec3(0, 1, 0));
+		const Vec3 pivot = vtm.GetTranslation() + Vec3(0, 0, max(1.5f, box.max.z) + 0.5f);
+		Vec3 goal = pivot - flat * (size * 0.6f + 1.5f) + Vec3(0, 0, size * 0.18f);
+		IPhysicalEntity* pSkip[2];
+		int nSkip = 0;
+		if (IPhysicalEntity* p = pVehicleEntity->GetPhysics())
+			pSkip[nSkip++] = p;
+		if (IPhysicalEntity* p = pTarget->GetEntity()->GetPhysics())
+			pSkip[nSkip++] = p;
+		primitives::sphere sphere;
+		sphere.center = pivot;
+		sphere.r = 0.3f;
+		geom_contact* pContact = 0;
+		const Vec3 dir = goal - pivot;
+		const float hitDist = gEnv->pPhysicalWorld->PrimitiveWorldIntersection(sphere.type, &sphere, dir,
+			ent_static | ent_terrain | ent_rigid | ent_sleeping_rigid, &pContact, 0,
+			(geom_colltype_player << rwi_colltype_bit) | rwi_stop_at_pierceable, 0, 0, 0, pSkip, nSkip);
+		if (hitDist > 0 && pContact)
+			goal = pivot + dir.GetNormalizedSafe() * MAX(0.5f, hitDist - 0.2f);
+		static Vec3 s_vcam(goal);
+		static int s_vframe = 0;
+		const int frame = gEnv->pRenderer->GetFrameID();
+		if (frame - s_vframe > 5 || (s_vcam - goal).GetLengthSquared() > 400.0f)
+			s_vcam = goal;
+		s_vframe = frame;
+		Interpolate(s_vcam, goal, 6.0f, viewParams.frameTime);
+		viewParams.viewID = 3;
+		viewParams.nearplane = 0.1f;
+		viewParams.position = s_vcam;
+		viewParams.rotation = Quat::CreateRotationVDir((pivot + flat * 6.0f - s_vcam).GetNormalizedSafe(flat));
+		return;
+	}
+	if (CoopAI::IsCoopSession() && pTarget->IsPlayer() && !pTarget->GetLinkedVehicle())
+	{
+		viewParams.viewID = 3;
+		viewParams.nearplane = 0.1f;
+		const Matrix34& tm = pTarget->GetEntity()->GetWorldTM();
+		ICharacterInstance* pChar = pTarget->GetEntity()->GetCharacter(0);
+		ISkeletonPose* pPose = pChar ? pChar->GetISkeletonPose() : 0;
+		const int16 head = pPose ? pPose->GetJointIDByName("Bip01 Head") : -1;
+		CHUD* pHUD = g_pGame->GetHUD();
+		SMovementState state;
+		if (IMovementController* pMC = pTarget->GetMovementController())
+			pMC->GetMovementState(state);
+		const bool cutscene = pHUD && pHUD->IsCutscenePlaying();
+		if (m_in.stats_spectatorMode == 0 && !cutscene)
+		{
+			// a downed player follows his teammate from behind, over the
+			// shoulder: the teammate's body in sight, looking where he looks
+			// (not from inside his head)
+			const Vec3 pivot = tm.GetTranslation() + Vec3(0, 0, 1.75f);
+			Vec3 look = state.eyeDirection.GetLengthSquared() > 0.01f ? state.eyeDirection : tm.GetColumn1();
+			Vec3 flat(look.x, look.y, 0);
+			flat.NormalizeSafe(tm.GetColumn1());
+			const Vec3 right(flat.y, -flat.x, 0);
+			const float pitch = clamp_tpl(look.z, -0.6f, 0.6f);
+			Vec3 goal = pivot - flat * 3.2f + right * 0.55f + Vec3(0, 0, 0.35f - pitch * 1.2f);
+			// not into a wall: the camera stops short of what is between
+			IPhysicalEntity* pSkip[2];
+			int nSkip = 0;
+			if (IPhysicalEntity* p = pTarget->GetEntity()->GetPhysics())
+				pSkip[nSkip++] = p;
+			if (IItem* pItem = pTarget->GetCurrentItem())
+				if (IPhysicalEntity* p = pItem->GetEntity()->GetPhysics())
+					pSkip[nSkip++] = p;
+			primitives::sphere sphere;
+			sphere.center = pivot;
+			sphere.r = 0.25f;
+			geom_contact* pContact = 0;
+			const Vec3 dir = goal - pivot;
+			const float hitDist = gEnv->pPhysicalWorld->PrimitiveWorldIntersection(sphere.type, &sphere, dir,
+				ent_static | ent_terrain | ent_rigid | ent_sleeping_rigid, &pContact, 0,
+				(geom_colltype_player << rwi_colltype_bit) | rwi_stop_at_pierceable, 0, 0, 0, pSkip, nSkip);
+			if (hitDist > 0 && pContact)
+				goal = pivot + dir.GetNormalizedSafe() * MAX(0.4f, hitDist - 0.1f);
+			// smooth, but never far behind (a jump of the target resets it)
+			static Vec3 s_cam(goal);
+			static EntityId s_camFor = 0;
+			static int s_camFrame = 0;
+			const int frame = gEnv->pRenderer->GetFrameID();
+			if (s_camFor != pTarget->GetEntityId() || frame - s_camFrame > 5 || (s_cam - goal).GetLengthSquared() > 64.0f)
+				s_cam = goal;
+			s_camFor = pTarget->GetEntityId();
+			s_camFrame = frame;
+			Interpolate(s_cam, goal, 10.0f, viewParams.frameTime);
+			viewParams.position = s_cam;
+			// he stays in the picture when he looks down (at a body) or up
+			const Vec3 at = pivot + flat * 10.0f + Vec3(0, 0, pitch * 6.0f - 1.2f);
+			viewParams.rotation = Quat::CreateRotationVDir((at - s_cam).GetNormalizedSafe(flat));
+			return;
+		}
+		// through his eyes: his own body is not drawn (it filled the view) -
+		// in the viewer's own game only. The server runs this view for every
+		// joiner it holds as a spectator too, and hid the host himself there:
+		// hidden is no physics in this engine, the host stood frozen (once in
+		// the air) for the 15 s a joiner waited (the user's games, 10-17..23)
+		if (m_in.entityId == g_pGame->GetIGameFramework()->GetClientActorId())
+			CoopAI::OnEyeView(pTarget->GetEntityId());
+		if (head >= 0 && cutscene)
+		{
+			// scripted: the head the animation moves (as the host's own view)
+			const QuatT& joint = pPose->GetAbsJointByID(head);
+			viewParams.rotation = Quat(Matrix33(tm) * Matrix33(joint.q.GetNormalized()) * Matrix33::CreateRotationY(gf_PI * 0.5f));
+			viewParams.position = tm * joint.t + viewParams.rotation.GetColumn1() * 0.15f;
+		}
+		else
+		{
+			viewParams.position = state.eyePosition;
+			viewParams.rotation = Quat::CreateRotationVDir(state.eyeDirection.GetNormalizedSafe(tm.GetColumn1()));
+		}
+		return;
+	}
 
 	IVehicle* pVehicle = pTarget->GetLinkedVehicle();
 

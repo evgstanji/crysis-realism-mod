@@ -26,6 +26,9 @@ History:
 #include "HUD/HUDCrosshair.h"
 #include "WeaponSystem.h"
 #include "Projectile.h"
+#include "CoopAI.h"
+#include "CoopProps.h"
+#include "CoopAgent.h"
 
 #define KILL_NPC_TIMEOUT	7.25f
 #define TIME_TO_UPDATE_CH 0.25f
@@ -42,6 +45,22 @@ History:
 #define GRAB_TYPE_ONE_HANDED	0
 #define GRAB_TYPE_TWO_HANDED  1
 #define GRAB_TYPE_NPC					2
+
+// (Crysis Coop: CanPerformPickUp is asked for the use key's press)
+static bool s_coopUseKeyPickUp = false;
+
+// (Crysis Coop: see TCoopItemRef in OffHand.h)
+bool CoopItemGone(const IItem* pItem, EntityId id)
+{
+	static const bool s_old = getenv("COOP_TEST_OLD_OFFHAND") != 0;
+	if (s_old || !gEnv->pGame || !gEnv->pGame->GetIGameFramework())
+		return false;
+	const IItem* pNow = id ? gEnv->pGame->GetIGameFramework()->GetIItemSystem()->GetItem(id) : 0;
+	if (pNow == pItem)
+		return false;
+	CryLogAlways("[Coop] the main hand's item %u is gone (removed while the left hand was busy): none in that hand now", (unsigned)id);
+	return true;
+}
 
 #define ITEM_NO_EXCHANGE			0
 #define ITEM_CAN_PICKUP				1
@@ -136,7 +155,7 @@ namespace
 
 	private:
 		COffHand *pOffHand;
-		CItem    *pMainHand;
+		TCoopItemRef<CItem> pMainHand;   // (Crysis Coop: kept with its id, see TCoopItemRef)
 	};
 }
 
@@ -154,6 +173,9 @@ m_range(OFFHAND_RANGE),
 m_usable(false),
 m_heldEntityId(0),
 m_pickingTimer(-1.0f),
+m_coopStuckTime(0.0f),
+m_coopOneHandTime(0.0f),
+m_coopHandUpTime(0.0f),
 m_resetTimer(-1.0f),
 m_preHeldEntityId(0),
 m_grabbedNPCSpecies(eGCT_UNKNOWN),
@@ -629,7 +651,8 @@ void COffHand::UpdateFPView(float frameTime)
 
 	if(m_currentState==eOHS_INIT_STATE)
 	{
-		if(!gEnv->bMultiplayer)
+		// (Crysis Coop: things to carry too, as single player)
+		if(!gEnv->bMultiplayer || CoopProps::Enabled())
 			UpdateCrosshairUsabilitySP();
 		else
 			UpdateCrosshairUsabilityMP();
@@ -923,6 +946,11 @@ void COffHand::UpdateHeldObject()
 		finalMatrix.Scale(m_holdScale);	
 		finalMatrix.SetTranslation(GetSlotHelperPos(id, "item_attachment", true));
 		finalMatrix = finalMatrix * m_holdOffset;
+		// Crysis Coop: the AI companion's game has no first-person view (its
+		// camera stays at the world's origin): before its eyes, as every other
+		// game shows it
+		if (CoopAgent::IsCompanion() && GetOwnerActor())
+			finalMatrix = CoopProps::HoldMatrix(GetOwnerActor(), pEntity, m_grabType, &m_holdOffset);
 
 		//This is need it for breakable/joint-constraints stuff
 		if(IPhysicalEntity* pPhys = pEntity->GetPhysics())
@@ -1227,7 +1255,9 @@ bool COffHand::ProcessOffHandActions(EOffHandActions eOHA, int input, int activa
 	{
 		if(m_currentState&eOHS_INIT_STATE)
 		{
+			s_coopUseKeyPickUp = true;
 			int typ = CanPerformPickUp(GetOwnerActor(),NULL,true);
+			s_coopUseKeyPickUp = false;
 			if(typ==OH_GRAB_ITEM)
 			{
 				StartPickUpItem();
@@ -1632,7 +1662,7 @@ void COffHand::StartSwitchGrenade(bool xi_switch, bool fakeSwitch)
 
 		if(m_mainHandWeapon && m_mainHandWeapon->GetEntity()->GetClass()==CItem::sFistsClass)
 		{
-			CFists* pFists = static_cast<CFists*>(m_mainHandWeapon);
+			CFists* pFists = static_cast<CFists*>(m_mainHandWeapon.Get());
 			pFists->RequestAnimState(CFists::eFAS_FIGHT);
 		}
 
@@ -1711,6 +1741,36 @@ void COffHand::PerformThrow(int activationMode, EntityId throwableId, int oldFMI
 	if (!m_fm)
 		return;
 
+	// Crysis Coop: the server knows nothing of what a client holds in the
+	// left hand (an ammo box it reached for, a thing): the throw reaches it as
+	// a start of fire, and it throws a real grenade (and its body stays with
+	// the left hand up at the head). The client lets go of it instead
+	if (throwableId && activationMode == eAAM_OnPress && CoopAI::IsCoopSession() && !gEnv->bServer && !CoopProps::HeldHere(throwableId))
+	{
+		IEntity* pThrowable = gEnv->pEntitySystem->GetEntity(throwableId);
+		CryLogAlways("[Coop] %s lets go of the %s instead of throwing it (the server would throw a grenade)",
+			GetOwnerActor() ? GetOwnerActor()->GetEntity()->GetName() : "?", pThrowable ? pThrowable->GetName() : "?");
+		IgnoreCollisions(false, throwableId);
+		DrawNear(false, throwableId);
+		// (the hand free again: no "heavy thing" left to keep him from lying
+		// down, the review; and his feet on the ground again, as a throw does)
+		if (CActor* pOwner = GetOwnerActor())
+		{
+			if (pOwner->GetActorClass() == CPlayer::GetActorClassType())
+				static_cast<CPlayer*>(pOwner)->NotifyObjectGrabbed(false, throwableId, false, m_grabType == GRAB_TYPE_TWO_HANDED);
+			if (pOwner->IsClient() && m_grabType == GRAB_TYPE_TWO_HANDED)
+				if (ICharacterInstance* pCharacter = pOwner->GetEntity()->GetCharacter(0))
+					if (ISkeletonPose* pSkeletonPose = pCharacter->GetISkeletonPose())
+						pSkeletonPose->EnableFootGroundAlignment(true);
+		}
+		m_mainHand = static_cast<CItem*>(GetOwnerActor()->GetCurrentItem());
+		m_mainHandWeapon = m_mainHand ? static_cast<CWeapon*>(m_mainHand->GetIWeapon()) : NULL;
+		m_mainHandIsDualWield = m_mainHand ? m_mainHand->IsDualWield() : false;
+		m_currentState = eOHS_TRANSITIONING;
+		FinishAction(eOHA_RESET);
+		return;
+	}
+
 	if(activationMode==eAAM_OnPress)
 		m_currentState = eOHS_HOLDING_GRENADE;
 
@@ -1773,7 +1833,7 @@ void COffHand::PerformThrow(int activationMode, EntityId throwableId, int oldFMI
 			{
 				if(m_mainHandWeapon && m_mainHandWeapon->GetEntity()->GetClass()==CItem::sFistsClass)
 				{
-					CFists* pFists = static_cast<CFists*>(m_mainHandWeapon);
+					CFists* pFists = static_cast<CFists*>(m_mainHandWeapon.Get());
 					pFists->RequestAnimState(CFists::eFAS_FIGHT);
 				}
 			}
@@ -1809,7 +1869,41 @@ void COffHand::PerformThrow(int activationMode, EntityId throwableId, int oldFMI
 }
 
 //--------------
+// Crysis Coop: in a coop game the left hand picks things up as in single
+// player (a network game: weapons only), but no soldier, no rock of the
+// ground and no piece of something broken: what the server can tell every
+// game about (CoopProps)
 int COffHand::CanPerformPickUp(CActor *pActor, IPhysicalEntity *pPhysicalEntity /*=NULL*/, bool getEntityInfo /*= false*/)
+{
+	const int grab = CanPerformPickUpSP(pActor, pPhysicalEntity, getEntityInfo);
+	if (!CoopProps::Enabled())
+		return grab;
+	IEntity* pThing = m_crosshairId ? m_pEntitySystem->GetEntity(m_crosshairId) : 0;
+	// (not one in somebody else's hands)
+	const bool ok = grab == OH_GRAB_ITEM || grab == OH_NO_GRAB || (grab == OH_GRAB_OBJECT && !m_pRockRN && CoopProps::Eligible(pThing)
+		&& !(CoopProps::IsHeld(pThing->GetId()) && !CoopProps::HeldHere(pThing->GetId())));
+	// (the use key pressed: what the hand made of it, for the log; not the
+	// crosshair's look at a weapon, 4 times a second)
+	if (s_coopUseKeyPickUp && getEntityInfo && pActor && pActor->IsClient())
+	{
+		const ray_hit* pRay = pActor->GetGameObject()->GetWorldQuery() ? pActor->GetGameObject()->GetWorldQuery()->GetLookAtPoint(m_range) : 0;
+		IEntity* pLooked = pRay && pRay->pCollider ? m_pEntitySystem->GetEntityFromPhysics(pRay->pCollider) : 0;
+		static const char* const s_grabs[] = { "nothing", "a thing", "a weapon or item", "a soldier" };
+		CryLogAlways("[CoopProp] %s's left hand: %s%s (looks at %s, %.1f m)", pActor->GetEntity()->GetName(),
+			s_grabs[grab >= 0 && grab <= 3 ? grab : 0], ok ? "" : " - not in a coop game", pLooked ? pLooked->GetName() : (pRay ? "the world" : "nothing in reach"),
+			pRay ? pRay->dist : 0.0f);
+	}
+	if (ok)
+		return grab;
+	if (getEntityInfo)
+	{
+		m_preHeldEntityId = 0;
+		m_pRockRN = NULL;
+	}
+	return OH_NO_GRAB;
+}
+
+int COffHand::CanPerformPickUpSP(CActor *pActor, IPhysicalEntity *pPhysicalEntity, bool getEntityInfo)
 {
 	if (!pActor || !pActor->IsClient())
 		return OH_NO_GRAB;
@@ -1821,7 +1915,7 @@ int COffHand::CanPerformPickUp(CActor *pActor, IPhysicalEntity *pPhysicalEntity 
 	SMovementState info;
 	pMC->GetMovementState(info);
 
-	if(gEnv->bMultiplayer)
+	if(gEnv->bMultiplayer && !CoopProps::Enabled())
 		return CheckItemsInProximity(info.eyePosition,info.eyeDirection,getEntityInfo);
 
 	EStance playerStance = pActor->GetStance();
@@ -2188,10 +2282,29 @@ bool COffHand::PerformPickUp()
 
 		m_checkForConstraintDelay = 2; //Wait 2 frames for checking the constraint (issue with sys_physics_cpu 1)
 
+		// Crysis Coop: a thing in the hand: the server decides, every game sees it
+		if (m_currentState & eOHS_PICKING)
+			CoopProps::OnLocalGrab(pActor, m_heldEntityId, m_grabType);
+
 		return true;
 	}
 
 	return false;
+}
+
+//===========================================================================================
+// Crysis Coop: let go of the thing in the hand, a drop as with the right mouse
+// button (the server said no, or takes it: the holder died, sat in a vehicle)
+void COffHand::CoopForceDrop()
+{
+	if (!m_heldEntityId || !(m_currentState & (eOHS_HOLDING_OBJECT | eOHS_MELEE)))
+		return;
+	if (m_currentState == eOHS_MELEE)
+		GetScheduler()->Reset();
+	m_currentState = eOHS_HOLDING_OBJECT;
+	m_forceThrow = false;
+	OnActionDrop(GetOwnerId(), ActionId("zoom"), eAAM_OnPress, 1.0f);
+	OnActionDrop(GetOwnerId(), ActionId("zoom"), eAAM_OnRelease, 0.0f);
 }
 
 //===========================================================================================
@@ -2452,8 +2565,8 @@ void COffHand::StartPickUpItem()
 		}
 	}
 
-	//No animation in MP
-	if(gEnv->bMultiplayer)
+	//No animation in MP (Crysis Coop: the campaign's hand reaching for it, as in single player)
+	if(gEnv->bMultiplayer && !CoopAI::IsCoopSession())
 	{
 		m_currentState = eOHS_PICKING_ITEM2;
 		pPlayer->PickUpItem(m_preHeldEntityId,true);
@@ -2503,15 +2616,129 @@ void COffHand::StartPickUpItem()
 		}
 	}
 
+	// testing (coop_test_offhand_lose 1, on a client): the hand stays out 1.5 s
+	// more, time for the server to remove the main hand's item meanwhile (the
+	// test has the host do it as it reads the line; a client's own removal of
+	// a networked item is refused)
+	static ICVar* pLose = gEnv->pConsole->GetCVar("coop_test_offhand_lose");
+	const bool loseTest = pLose && pLose->GetIVal() && !gEnv->bServer && CoopAI::IsCoopSession();
 	PlayAction(g_pItemStrings->pickup_weapon_left,0,false,eIPAF_Default|eIPAF_RepeatLastFrame);
-	GetScheduler()->TimerAction(GetCurrentAnimationTime(eIGS_FirstPerson)+100, CSchedulerAction<FinishOffHandAction>::Create(FinishOffHandAction(eOHA_PICK_ITEM,this)), false);
+	GetScheduler()->TimerAction(GetCurrentAnimationTime(eIGS_FirstPerson)+100+(loseTest ? 1500 : 0), CSchedulerAction<FinishOffHandAction>::Create(FinishOffHandAction(eOHA_PICK_ITEM,this)), false);
 	RequireUpdate(eIUS_General);
 	m_startPickUp = true;
+	if (loseTest)
+	{
+		pLose->Set(0);
+		CItem* pMain = m_mainHand;
+		CryLogAlways("[CoopTest] the left hand reaches for %s: the main hand holds %s (%u), the hand back in %u ms",
+			pPreHeldEntity->GetName(), pMain ? pMain->GetEntity()->GetClass()->GetName() : "none", pMain ? (unsigned)pMain->GetEntityId() : 0u,
+			GetCurrentAnimationTime(eIGS_FirstPerson) + 1600);
+	}
+}
+
+//=========================================================================================================
+void COffHand::CoopWatchStuck(float frameTime)
+{
+	// for the log: a left hand busy with anything for long
+	static std::map<EntityId, float> s_busy;
+	const EntityId owner = GetOwnerId();
+	if (m_currentState != eOHS_INIT_STATE)
+	{
+		float& busy = s_busy[owner];
+		const float before = busy;
+		busy += frameTime;
+		if (before < 5.0f && busy >= 5.0f)
+			CryLogAlways("[Coop] %s's left hand busy for 5 s (state 0x%x)", GetOwnerActor() ? GetOwnerActor()->GetEntity()->GetName() : "?", (unsigned)m_currentState);
+	}
+	else
+		s_busy.erase(owner);
+	// the weapon keeps the one-hand pose ("akimbo_" actions: the left hand is
+	// busy) when the hand's action ended without giving it back, e.g. another
+	// weapon was taken in the middle of a pick-up
+	CItem* pCurrent = (m_currentState == eOHS_INIT_STATE && GetOwnerActor()) ? static_cast<CItem*>(GetOwnerActor()->GetCurrentItem()) : 0;
+	if (pCurrent && pCurrent != this && !pCurrent->IsDualWield() && !stricmp(pCurrent->GetActionSuffix(0), "akimbo_"))
+	{
+		m_coopOneHandTime += frameTime;
+		if (m_coopOneHandTime >= 1.0f)
+		{
+			m_coopOneHandTime = 0.0f;
+			CryLogAlways("[Coop] %s held the %s in one hand: both hands again",
+				GetOwnerActor()->GetEntity()->GetName(), pCurrent->GetEntity()->GetClass()->GetName());
+			pCurrent->SetActionSuffix("");
+			pCurrent->PlayAction(g_pItemStrings->offhand_off, 0, false, eIPAF_Default | eIPAF_NoBlend);
+		}
+	}
+	else
+		m_coopOneHandTime = 0.0f;
+	// the body keeps the left hand up at the head, ready to throw (the
+	// "hold_grenade" upper body), with nothing in it. Seen after a thing
+	// caught by the use key was thrown away: "Action" is idle again, the
+	// upper body stays in its "toThrow..." states (even running). Signals do
+	// not end it, a new "Action" does
+	IAnimationGraphState* pGraph = (m_currentState == eOHS_INIT_STATE && GetOwnerActor()) ? GetOwnerActor()->GetAnimationGraphState() : 0;
+	const char* graphState = pGraph ? pGraph->GetCurrentStateName() : 0;
+	const char* upperBody = graphState ? strchr(graphState, '+') : 0;
+	// a grenade held (the pin out, a friend's on the host: its hand state
+	// stays at rest there) is no stuck hand
+	const bool holdingGrenade = m_fm && m_fm->IsFiring();
+	if (upperBody && strstr(upperBody, "toThrow") && !holdingGrenade)
+	{
+		m_coopHandUpTime += frameTime;
+		if (m_coopHandUpTime >= 2.0f)
+		{
+			m_coopHandUpTime = 0.0f;
+			CryLogAlways("[Coop] %s's left hand was up at the head with nothing in it (%s): down again",
+				GetOwnerActor()->GetEntity()->GetName(), graphState);
+			pGraph->SetInput(pGraph->GetInputId("Action"), "none");
+			pGraph->SetInput(pGraph->GetInputId("Action"), "idle");
+		}
+	}
+	else
+		m_coopHandUpTime = 0.0f;
+	if (!(m_currentState & (eOHS_PICKING_ITEM | eOHS_PICKING_ITEM2)))
+	{
+		m_coopStuckTime = 0.0f;
+		return;
+	}
+	m_coopStuckTime += frameTime;
+	if (m_coopStuckTime < 3.0f)
+		return;
+	m_coopStuckTime = 0.0f;
+	CryLogAlways("[Coop] %s's left hand was stuck picking something up (state 0x%x): back to the weapon",
+		GetOwnerActor() ? GetOwnerActor()->GetEntity()->GetName() : "?", (unsigned)m_currentState);
+	m_pickingTimer = -1.0f;
+	m_startPickUp = false;
+	if (m_heldEntityId)
+		IgnoreCollisions(false, m_heldEntityId);
+	if (m_mainHand)
+	{
+		if (m_mainHandIsDualWield)
+			m_mainHand->Select(true);
+		else
+		{
+			m_mainHand->ResetDualWield();
+			m_mainHand->SetActionSuffix("");
+			m_mainHand->PlayAction(g_pItemStrings->offhand_off, 0, false, eIPAF_Default | eIPAF_NoBlend);
+		}
+	}
+	else if (GetOwnerActor())
+		GetOwnerActor()->HolsterItem(false);
+	SetOffHandState(eOHS_INIT_STATE);
 }
 
 //=========================================================================================================
 void COffHand::EndPickUpItem()
 {
+	// (Crysis Coop: its player gone meanwhile - a client's game ending removes
+	// him before this hand's timer: nothing to give the item to)
+	if (!GetOwnerActor())
+	{
+		m_currentState = eOHS_INIT_STATE;
+		m_mainHand = m_mainHandWeapon = NULL;
+		m_heldEntityId = m_preHeldEntityId = 0;
+		m_mainHandIsDualWield = false;
+		return;
+	}
 	IFireMode* pReloadFM = 0;
 	EntityId prevWeaponId = 0;
 	if (m_mainHandWeapon && IsServer() && m_mainHand)

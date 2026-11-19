@@ -302,6 +302,26 @@ public:
 	// objectives
 	virtual void AddObjective(int teamId, const char *objective, int status, EntityId entityId);
 	virtual void SetObjectiveStatus(int teamId, const char *objective, int status);
+	// Crysis Coop: campaign objectives set on the server are mirrored to clients
+	void CoopBroadcastObjective(const char* id, int status, EntityId trackedId);
+	void CoopSendObjectives(int channelId);
+	void CoopSendFlow(const char* type, uint32 key, uint32 node, uint32 port, uint32 entity, const char* values, int channelId);
+	void CoopSendVoice(const char* name, const Vec3& pos, uint32 flags);
+	void CoopSendShot(EntityId shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId = 0, const char* mountedName = 0);
+	void CoopSendSync(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f, int channelId);
+	void CoopSendSyncToServer(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f);
+	struct CoopVehicleParams;
+	void CoopSendVehicle(const CoopVehicleParams& params, int channelId);
+	struct CoopTurretParams;
+	void CoopSendTurret(const CoopTurretParams& params, int exceptChannel);
+	struct CoopPropParams;
+	// carried things (CoopProps): to the server; to every client (channelId 0)
+	// or one; a thrown thing's flight (unreliable)
+	void CoopSendPropToServer(const CoopPropParams& params);
+	// (to the games in the game only: channel 0 all of them; the number reached)
+	int CoopSendProp(const CoopPropParams& params, int channelId);
+	int CoopSendPropState(const CoopPropParams& params, int channelId);
+	void CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint);
 	virtual void SetObjectiveEntity(int teamId, const char *objective, EntityId entityId);
 	virtual void RemoveObjective(int teamId, const char *objective);
 	virtual void ResetObjectives();
@@ -792,19 +812,217 @@ public:
 		}
 	};
 
+	// Crysis Coop: a presentation flow node (HUD, screen FX, dialog...) fired
+	// on the server, to be repeated on the clients
+	struct CoopFlowParams
+	{
+		CoopFlowParams(): key(0), node(0), port(0), entity(0) {}
+		string type;
+		uint32 key;
+		uint32 node;
+		uint32 port;
+		uint32 entity;
+		string values;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("t", type);
+			ser.Value("k", key);
+			ser.Value("n", node);
+			ser.Value("p", port);
+			ser.Value("e", entity);
+			ser.Value("v", values);
+		}
+	};
+
+	// Crysis Coop: map/radar markers (kind 1) and cutscenes (kind 2), server
+	// -> clients; a client's own binocular tags go client -> server
+	struct CoopSyncParams
+	{
+		CoopSyncParams(): kind(0), op(0), entity(0), type(0), f(0.0f) {}
+		uint8 kind;
+		uint8 op;
+		uint32 entity;
+		string name;
+		string text;
+		int32 type;
+		float f;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("k", kind);
+			ser.Value("o", op);
+			ser.Value("e", entity);
+			ser.Value("n", name);
+			ser.Value("t", text);
+			ser.Value("y", type);
+			ser.Value("f", f);
+		}
+	};
+
+	// Crysis Coop: an AI soldier fired (the clients have no AI weapons of
+	// their own: they show the shot with a local copy of the weapon)
+	struct CoopShotParams
+	{
+		CoopShotParams(): shooter(0), mountedId(0) { pos.zero(); dir.zero(); }
+		uint32 shooter;
+		string weapon;
+		Vec3 pos;
+		Vec3 dir;
+		// a mounted gun (vehicle weapon, emplacement): the gun itself fires
+		// on the clients, found by id or else by its (level unique) name
+		uint32 mountedId;
+		string mountedName;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("s", shooter);
+			ser.Value("w", weapon);
+			ser.Value("p", pos);
+			ser.Value("d", dir);
+			ser.Value("m", mountedId);
+			ser.Value("mn", mountedName);
+		}
+	};
+
+	// Crysis Coop: a voice sound (dialog line, AI bark) started on the server
+	struct CoopVoiceParams
+	{
+		CoopVoiceParams(): flags(0) { pos.zero(); }
+		string name;
+		Vec3 pos;
+		uint32 flags;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("n", name);
+			ser.Value("p", pos);
+			ser.Value("f", flags);
+		}
+	};
+
+	// Crysis Coop: movement of an AI soldier, server -> clients
+	struct CoopAIMoveParams
+	{
+		CoopAIMoveParams(): id(0), stance(0), sprint(false) { move.zero(); look.Set(0,1,0); }
+		EntityId id;
+		uint8 stance;
+		Vec3 move;
+		Vec3 look;
+		bool sprint;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("id", id, 'eid');
+			ser.Value("stance", stance, 'stnc');
+			ser.Value("move", move, 'pMov');
+			ser.Value("look", look, 'dir0');
+			ser.Value("sprint", sprint, 'bool');
+		}
+	};
+
+	// Crysis Coop: where a vehicle is and how it moves (the server's; for
+	// the clients whose copy the engine does not move, see CoopAI)
+	struct CoopVehicleParams
+	{
+		CoopVehicleParams(): id(0), seq(0) { pos.zero(); rot.SetIdentity(); vel.zero(); w.zero(); }
+		uint32 id;
+		uint16 seq;      // newer states only (they may come out of order)
+		Vec3 pos;
+		Quat rot;
+		Vec3 vel;
+		Vec3 w;
+		void SerializeWith(TSerialize ser)
+		{
+			// the level's own entity id, the same on every machine (not
+			// 'eid': the vehicle may not be bound on the client)
+			ser.Value("id", id);
+			ser.Value("seq", seq);
+			ser.Value("pos", pos);
+			ser.Value("rot", rot);
+			ser.Value("vel", vel);
+			ser.Value("w", w);
+		}
+	};
+
+	// Crysis Coop: the turn of a vehicle's gun (its yaw and pitch parts), the
+	// gunner's machine -> the server -> the other machines. CryAction carries
+	// it only through a seat serializer entity that a level loaded in single
+	// player mode (the coop server) never gets: the host saw a friend's or the
+	// companion's turret fixed to the car while its bullets went out sideways
+	struct CoopTurretParams
+	{
+		CoopTurretParams(): id(0), part1(255), part2(255) { rot1.SetIdentity(); rot2.SetIdentity(); }
+		uint32 id;       // the level's own entity id of the vehicle
+		uint8 part1;     // indices of the parts (IVehicle::GetPart), 255 = none
+		uint8 part2;
+		Quat rot1;       // their local rotation (relative to the parent part)
+		Quat rot2;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("id", id);
+			ser.Value("p1", part1);
+			ser.Value("p2", part2);
+			ser.Value("r1", rot1);
+			ser.Value("r2", rot2);
+		}
+	};
+
+	// Crysis Coop: a thing carried in the left hand (CoopProps): picked up,
+	// held, let go, thrown, where it lies. The thing is a level entity, sent by
+	// its own id (the same on every machine); the one who holds it is a player
+	// (bound: 'eid')
+	struct CoopPropParams
+	{
+		CoopPropParams(): op(0), prop(0), holder(0), grab(0), epoch(0), seq(0)
+		{ pos.zero(); rot.SetIdentity(); v.zero(); w.zero(); relPos.zero(); relRot.SetIdentity(); }
+		uint8 op;
+		uint32 prop;
+		EntityId holder;
+		uint8 grab;      // one-handed 0, two-handed 1
+		uint8 epoch;     // the server's count of loads (older ones are left out)
+		uint16 seq;      // per thing, the server's: newer ones only
+		Vec3 pos;        // the thing's place and turn
+		Quat rot;
+		Vec3 v;          // its speed and spin
+		Vec3 w;
+		Vec3 relPos;     // where it is in the holder's hands (to his eyes)
+		Quat relRot;
+		void SerializeWith(TSerialize ser)
+		{
+			ser.Value("o", op);
+			ser.Value("p", prop);
+			ser.Value("h", holder, 'eid');
+			ser.Value("g", grab);
+			ser.Value("e", epoch);
+			ser.Value("s", seq);
+			ser.Value("x", pos);
+			ser.Value("r", rot);
+			ser.Value("v", v);
+			ser.Value("w", w);
+			ser.Value("rp", relPos);
+			ser.Value("rr", relRot);
+		}
+	};
+
 	struct SetObjectiveParams
 	{
-		SetObjectiveParams(): status(0), entityId(0) {};
-		SetObjectiveParams(const char *nm, int st, EntityId id): name(nm), status(st), entityId(id) {};
+		SetObjectiveParams(): status(0), entityId(0), rawEntityId(0) {};
+		SetObjectiveParams(const char *nm, int st, EntityId id): name(nm), status(st), entityId(id), rawEntityId(id)
+		{
+			// objective markers are level entities that are not bound to the
+			// network ('eid' would arrive as 0): id and name are sent as they are
+			IEntity* pEntity = id ? gEnv->pEntitySystem->GetEntity(id) : 0;
+			entityName = pEntity ? pEntity->GetName() : "";
+		};
 
 		EntityId entityId;
 		int status;
 		string name;
+		uint32 rawEntityId;
+		string entityName;
 		void SerializeWith(TSerialize ser)
 		{
 			ser.Value("name", name);
 			ser.Value("status", status, 'hSts');
 			ser.Value("entityId", entityId, 'eid');
+			ser.Value("rawEntityId", rawEntityId);
+			ser.Value("entityName", entityName);
 		}
 	};
 
@@ -939,6 +1157,18 @@ public:
 	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClSetRoundTime, SetGameTimeParams, eNRT_ReliableUnordered);
 	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClSetPreRoundTime, SetGameTimeParams, eNRT_ReliableUnordered);
 	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClSetReviveCycleTime, SetGameTimeParams, eNRT_ReliableUnordered);
+	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClCoopAIMove, CoopAIMoveParams, eNRT_UnreliableUnordered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopFlow, CoopFlowParams, eNRT_ReliableOrdered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopVoice, CoopVoiceParams, eNRT_ReliableUnordered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopSync, CoopSyncParams, eNRT_ReliableOrdered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopShot, CoopShotParams, eNRT_UnreliableUnordered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopVehicle, CoopVehicleParams, eNRT_ReliableUnordered);
+	DECLARE_SERVER_RMI_NOATTACH(SvCoopSync, CoopSyncParams, eNRT_ReliableOrdered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopTurret, CoopTurretParams, eNRT_ReliableOrdered);
+	DECLARE_SERVER_RMI_NOATTACH(SvCoopTurret, CoopTurretParams, eNRT_ReliableOrdered);
+	DECLARE_SERVER_RMI_NOATTACH(SvCoopProp, CoopPropParams, eNRT_ReliableOrdered);
+	DECLARE_CLIENT_RMI_NOATTACH(ClCoopProp, CoopPropParams, eNRT_ReliableOrdered);
+	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClCoopPropState, CoopPropParams, eNRT_UnreliableUnordered);
 	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClSetGameStartTimer, SetGameTimeParams, eNRT_ReliableUnordered);
 
 	DECLARE_SERVER_RMI_NOATTACH(SvVote, NoParams, eNRT_ReliableUnordered);

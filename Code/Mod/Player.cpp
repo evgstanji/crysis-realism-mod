@@ -11,6 +11,8 @@ History:
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
+#include "CoopAgent.h"
 #include "Game.h"
 #include "GameCVars.h"
 #include "GameActions.h"
@@ -268,6 +270,12 @@ bool CPlayer::Init(IGameObject * pGameObject)
 			pRenderNode->SetRndFlags(ERF_REGISTER_BY_POSITION,true);
 	}
 
+	// Crysis Coop: see CoopFollowSleepingPhysics, CoopTestPhysNetSample (Actor.cpp)
+	if (gEnv->pConsole && !gEnv->pConsole->GetCVar("coop_net_follow_physics"))
+		gEnv->pConsole->RegisterInt("coop_net_follow_physics", 1, VF_NOT_NET_SYNCED, "Crysis Coop (client): 1 = a player or soldier the server put somewhere else (a scene, a script) is seen there at once, also when he then stands still (the copy follows its sleeping physics)");
+	if (gEnv->pConsole && !gEnv->pConsole->GetCVar("coop_test_physnet"))
+		gEnv->pConsole->RegisterString("coop_test_physnet", "", VF_NOT_NET_SYNCED, "Crysis Coop testing: an entity's name: its physics aspect as this machine writes or reads it, and once a second where its entity and physics are");
+
 	return true;
 }
 
@@ -286,7 +294,12 @@ void CPlayer::PostInit( IGameObject * pGameObject )
 
 void CPlayer::InitClient(int channelId )
 {
-	GetGameObject()->InvokeRMI(CActor::ClSetSpectatorMode(), CActor::SetSpectatorModeParams(GetSpectatorMode(), 0), eRMI_ToClientChannel|eRMI_NoLocalCalls, channelId);
+	// Crysis Coop: "watching a cutscene" is a local state of the host, not a
+	// spectator mode other players should see (they would never see him again)
+	uint8 mode = GetSpectatorMode();
+	if (mode == CActor::eASM_Cutscene)
+		mode = CActor::eASM_None;
+	GetGameObject()->InvokeRMI(CActor::ClSetSpectatorMode(), CActor::SetSpectatorModeParams(mode, 0), eRMI_ToClientChannel|eRMI_NoLocalCalls, channelId);
 	
 	CActor::InitClient(channelId);
 }
@@ -707,6 +720,41 @@ void CPlayer::UpdateFirstPersonEffects(float frameTime)
 	m_bUnderwater = (m_stats.headUnderWaterTimer > 0.0f);
 }
 
+// Crysis Coop: see CPlayer::Update
+void CPlayer::CoopTraceUpperBody(IAnimationGraphState* pGraph)
+{
+	struct SBody { string special; float since; bool told; };
+	static std::map<EntityId, SBody> s_body;
+	const char* state = pGraph->GetCurrentStateName();
+	const float now = gEnv->pTimer->GetCurrTime();
+	SBody& b = s_body[GetEntityId()];
+	// the left hand up at the head: the radio of a soldier calling
+	// reinforcements, a throw
+	string special;
+	if (state && (strstr(state, "Radio") || strstr(state, "toThrow")))
+		special = state;
+	if (special.empty() != b.special.empty())
+	{
+		if (special.empty() && b.told)
+			CryLogAlways("[CoopAnim] %s%s: left hand down after %.1f s (%s)", GetEntity()->GetName(), IsPlayer() ? "" : " (AI)", now - b.since, state ? state : "?");
+		b.since = now;
+		b.told = false;
+	}
+	b.special = special;
+	if (!special.empty() && !b.told && now - b.since > 3.0f)
+	{
+		b.told = true;
+		IItem* pItem = GetCurrentItem();
+		COffHand* pOffHand = static_cast<COffHand*>(GetWeaponByClass(CItem::sOffHandClass));
+		CryLogAlways("[CoopAnim] %s%s: left hand up at the head for 3 s (%s, item %s, left hand 0x%x, %s)",
+			GetEntity()->GetName(), IsPlayer() ? "" : " (AI)", state, pItem ? pItem->GetEntity()->GetClass()->GetName() : "-",
+			pOffHand ? (unsigned)pOffHand->GetOffHandState() : 0u, IsClient() ? "this game's player" : (gEnv->bServer ? "server" : "client"));
+	}
+}
+
+void CoopTestPhysNetSample(IEntity* pEntity, float frameTime); // Actor.cpp
+void CoopFollowPendingPhysics(IEntity* pEntity); // Actor.cpp
+
 void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 {
 	FUNCTION_PROFILER(GetISystem(), PROFILE_GAME);
@@ -715,9 +763,61 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 	if ((pRenderProxy == NULL) || !pRenderProxy->IsCharactersUpdatedBeforePhysics())
 		PrePhysicsUpdate();
 
+	// Crysis Coop testing: see CoopTestPhysNetSample
+	if (updateSlot == 0)
+		CoopTestPhysNetSample(GetEntity(), ctx.fFrameTime);
+	// Crysis Coop (client): see CoopFollowPendingPhysics
+	if (updateSlot == 0 && !gEnv->bServer && !IsClient())
+		CoopFollowPendingPhysics(GetEntity());
+
 	IEntity* pEnt = GetEntity();
 	if (pEnt->IsHidden() && !(GetEntity()->GetFlags() & ENTITY_FLAG_UPDATE_HIDDEN))
 		return;
+
+	// Crysis Coop: no player's left hand stays stuck in a pick-up (the own
+	// one, and the others as this game shows them)
+	if (CoopAI::IsCoopSession() && updateSlot == 0)
+		if (COffHand* pOffHand = static_cast<COffHand*>(GetWeaponByClass(CItem::sOffHandClass)))
+			pOffHand->CoopWatchStuck(ctx.fFrameTime);
+
+	// Crysis Coop: for the log, an actor's body with the left hand up at
+	// the head for long (as this game animates it)
+	if (CoopAI::IsCoopSession() && updateSlot == 0 && m_pAnimatedCharacter && m_pAnimatedCharacter->GetAnimationGraphState())
+		CoopTraceUpperBody(m_pAnimatedCharacter->GetAnimationGraphState());
+
+	// Crysis Coop testing (coop_test_laddertrace 1): a player on a ladder,
+	// stepping off its top and 2 s after it, each frame as this game has him
+	if (CoopAI::IsCoopSession() && updateSlot == 0 && IsPlayer())
+	{
+		static ICVar* pLadderTrace = gEnv->pConsole->GetCVar("coop_test_laddertrace");
+		if (pLadderTrace && pLadderTrace->GetIVal())
+		{
+			static std::map<EntityId, float> s_ladderAt;
+			const float now = gEnv->pTimer->GetAsyncCurTime();
+			if (m_stats.isOnLadder || m_stats.isExitingLadder)
+				s_ladderAt[GetEntityId()] = now;
+			std::map<EntityId, float>::const_iterator it = s_ladderAt.find(GetEntityId());
+			if (it != s_ladderAt.end() && now - it->second < 2.0f)
+			{
+				const Vec3 p = GetEntity()->GetWorldPos();
+				Vec3 v(ZERO);
+				if (IPhysicalEntity* pPhys = GetEntity()->GetPhysics())
+				{
+					pe_status_dynamics dyn;
+					if (pPhys->GetStatus(&dyn))
+						v = dyn.v;
+				}
+				const char* onLadder = "-";
+				if (IAnimationGraphState* pState = m_pAnimatedCharacter ? m_pAnimatedCharacter->GetAnimationGraphState() : 0)
+				{
+					const char* out = pState->QueryOutput("OnLadder");
+					onLadder = out ? out : "none";
+				}
+				CryLogAlways("[CoopLadderTrace] %s %s: %.3f %.3f %.3f v %.2f %.2f %.2f on %d exiting %d OnLadder %s", gEnv->bServer ? "server" : IsClient() ? "own" : "copy",
+					GetEntity()->GetName(), p.x, p.y, p.z, v.x, v.y, v.z, m_stats.isOnLadder ? 1 : 0, m_stats.isExitingLadder ? 1 : 0, onLadder);
+			}
+		}
+	}
 
 	if (gEnv->bServer && !IsClient() && IsPlayer())
 	{
@@ -798,7 +898,7 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 	EAutoDisablePhysicsMode adpm = eADPM_Never;
 	if (m_stats.isRagDoll)
 		adpm = eADPM_Never;
-	else if (client || (gEnv->bMultiplayer && gEnv->bServer))
+	else if (client || (CoopAI::IsNetGame() && gEnv->bServer))
 		adpm = eADPM_Never;
 	else if (IsPlayer())
 		adpm = eADPM_WhenInvisibleAndFarAway;
@@ -954,6 +1054,10 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 				m_pPlayerInput = std::make_unique<CNetPlayerInput>(this);
 		} else if (IsDemoPlayback())
 			m_pPlayerInput = std::make_unique<CNetPlayerInput>(this);
+		// Crysis Coop: AI soldiers seen by a client are driven like remote
+		// players, from the movement the server writes into their input aspect
+		else if (!gEnv->bServer && gEnv->bMultiplayer && !IsPlayer() && GetHealth() > 0)
+			m_pPlayerInput = std::make_unique<CNetPlayerInput>(this);
 
 		if (m_pPlayerInput)
 			GetGameObject()->EnablePostUpdates(this);
@@ -966,7 +1070,7 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 	}
 
 	// small workaround for ded server: fake a view update
-	if (gEnv->bMultiplayer && gEnv->bServer && !IsClient())
+	if (CoopAI::IsNetGame() && gEnv->bServer && !IsClient())
 	{
 		SViewParams viewParams;
 		UpdateView(viewParams);
@@ -975,7 +1079,7 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 	UpdateWeaponRaising();
 
 	// if spectating, send health of the spectator target to our client when it changes
-	if(gEnv->bServer && gEnv->bMultiplayer && g_pGame->GetGameRules() && m_stats.spectatorMode == CActor::eASM_Follow)
+	if(gEnv->bServer && CoopAI::IsNetGame() && g_pGame->GetGameRules() && m_stats.spectatorMode == CActor::eASM_Follow)
 	{
 		IActor* pActor = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(m_stats.spectatorTarget);
 		if (pActor)
@@ -1299,7 +1403,9 @@ void CPlayer::PrePhysicsUpdate()
 				IActorMovementController::SStats stats;
 				if (m_pMovementController->GetStats(stats) && stats.idle == true)
 				{
-					if (GetGameObject()->IsProbablyVisible()==false && GetGameObject()->IsProbablyDistant() )
+					// Crysis Coop: not for soldiers near a joined player - the host's
+					// camera does not see them, but they have to aim and fire
+					if (GetGameObject()->IsProbablyVisible()==false && GetGameObject()->IsProbablyDistant() && !CoopAI::KeepFullUpdate(GetEntity()))
 					{
 						CPlayerMovementController* pMC = static_cast<CPlayerMovementController*> (m_pMovementController);
 						float frameTime = gEnv->pTimer->GetFrameTime();
@@ -2333,14 +2439,19 @@ void CPlayer::UpdateUWBreathing(float frameTime, Vec3 worldBreathPos)
 
 				m_drownEffectDelay = drownEffectDelay; // delay until effect is retriggered (sound and screen flashing).
 
-				PlaySound(ESound_Drowning, true);
+				// Crysis Coop: the drowning sound and screen effect belong to the
+				// drowning player's own machine, not to everyone who sees him
+				if (IsClient())
+				{
+					PlaySound(ESound_Drowning, true);
 
-				IMaterialEffects* pMaterialEffects = gEnv->pGame->GetIGameFramework()->GetIMaterialEffects();
-				SMFXRunTimeEffectParams params;
-				params.pos = GetEntity()->GetWorldPos();
-				params.soundSemantic = eSoundSemantic_HUD;
-				TMFXEffectId id = pMaterialEffects->GetEffectIdByName("player_fx", "player_damage_armormode");
-				pMaterialEffects->ExecuteEffect(id, params);
+					IMaterialEffects* pMaterialEffects = gEnv->pGame->GetIGameFramework()->GetIMaterialEffects();
+					SMFXRunTimeEffectParams params;
+					params.pos = GetEntity()->GetWorldPos();
+					params.soundSemantic = eSoundSemantic_HUD;
+					TMFXEffectId id = pMaterialEffects->GetEffectIdByName("player_fx", "player_damage_armormode");
+					pMaterialEffects->ExecuteEffect(id, params);
+				}
 			}
 		}
 	}
@@ -2855,6 +2966,36 @@ void CPlayer::UpdateStats(float frameTime)
 	if (m_stats.inFreefall.Value() == 2)
 		m_stats.downwardsImpactVelocity = 0.0f;
 
+	// Crysis Coop: a player put back up here (a correction of the server's
+	// copy, a teleport, its own game's update after the copy here sank) did
+	// not land: the stop of that copy's fall is no impact. The host's copy of
+	// the companion fell through the ground; put back up, the stop of its
+	// 16 m/s fall dealt 531 and killed it (the user's game, 2026-10-23)
+	// (and one that was under the map a moment ago - under the terrain with
+	// nothing at all below it: its own game's update brings it up over a few
+	// frames, smoothed, and the stop of that fall dealt 177, a test; a fall
+	// in a mine's tunnel has its floor below, the damage stays)
+	if (gEnv->bServer && !IsClient() && IsPlayer() && CoopAI::IsCoopSession())
+	{
+		static std::map<EntityId, float> s_coopLastZ, s_coopUnderAt;
+		const Vec3 pos = GetEntity()->GetWorldPos();
+		const float now = gEnv->pTimer->GetCurrTime();
+		if (gEnv->p3DEngine && pos.z < gEnv->p3DEngine->GetTerrainElevation(pos.x, pos.y) - 1.0f)
+		{
+			ray_hit floor;
+			IPhysicalEntity* pSelf = GetEntity()->GetPhysics();
+			if (!gEnv->pPhysicalWorld->RayWorldIntersection(pos + Vec3(0, 0, 0.5f), Vec3(0, 0, -500.0f), ent_static | ent_terrain,
+				rwi_stop_at_pierceable | rwi_colltype_any, &floor, 1, &pSelf, pSelf ? 1 : 0))
+				s_coopUnderAt[GetEntityId()] = now;
+		}
+		std::map<EntityId, float>::iterator itZ = s_coopLastZ.find(GetEntityId());
+		std::map<EntityId, float>::iterator itU = s_coopUnderAt.find(GetEntityId());
+		if ((itZ != s_coopLastZ.end() && pos.z - itZ->second > 1.0f) || (itU != s_coopUnderAt.end() && now - itU->second < 1.5f)
+			|| CoopAgent::FallShielded(GetEntityId()))
+			m_stats.downwardsImpactVelocity = 0.0f;
+		s_coopLastZ[GetEntityId()] = pos.z;
+	}
+
 	// Apply Fall Damage
 	assert(NumberValid(m_stats.downwardsImpactVelocity));
 	if (m_stats.downwardsImpactVelocity > 0.0f)
@@ -3281,6 +3422,43 @@ void CPlayer::Kill()
 	if (CNanoSuit *pSuit=GetNanoSuit())
 		pSuit->Death();
 
+	// Crysis Coop: a client's copy of an AI soldier is moved by the aim and
+	// look the server sent last (CoopApplyAIInput) and a vehicle gun keeps
+	// posing its user (hands on the grips, aim pose). The server's AI and seat
+	// code let go of both on death; a client does it here, else the soldier
+	// keeps standing at the gun, alive-looking, in his death state.
+	if (!gEnv->bServer && !IsPlayer() && CoopAI::IsCoopSession())
+	{
+		m_pPlayerInput.reset();
+		if (IMovementController* pMC = GetMovementController())
+		{
+			CMovementRequest request;
+			request.ClearLookTarget();
+			request.ClearAimTarget();
+			request.ClearFireTarget();
+			request.SetDesiredSpeed(0.0f);
+			pMC->RequestMovement(request);
+		}
+		if (IVehicle* pVehicle = GetLinkedVehicle())
+		{
+			IItemSystem* pItemSystem = g_pGame->GetIGameFramework()->GetIItemSystem();
+			for (int i = 0; i < pVehicle->GetWeaponCount(); ++i)
+			{
+				CItem* pItem = static_cast<CItem*>(pItemSystem->GetItem(pVehicle->GetWeaponId(i)));
+				if (pItem && pItem->GetOwnerId() == GetEntityId())
+				{
+					pItem->StopUse(GetEntityId());
+					CoopAI::Trace("KILL< %s lets go of %s", GetEntity()->GetName(), pItem->GetEntity()->GetName());
+				}
+			}
+		}
+		if (ICharacterInstance* pCharacter = GetEntity()->GetCharacter(0))
+		{
+			pCharacter->GetISkeletonPose()->SetAimIK(false, ZERO);
+			pCharacter->GetISkeletonPose()->SetLookIK(false, 0, ZERO);
+		}
+	}
+
 	// notify any claymores/mines that this player has died
 	//	(they will be removed 30s later)
 	RemoveAllExplosives(EXPLOSIVE_REMOVAL_TIME);
@@ -3347,6 +3525,16 @@ void CPlayer::RagDollize( bool fallAndPlay )
 	{
 		if(!IsPlayer() && !fallAndPlay)
 			DropAttachedItems();
+		return;
+	}
+
+	// a passenger stays in his seat (CActor::RagDollize does nothing for
+	// him): stopping his animations here only froze the death animation his
+	// seat plays, a dead gunner kept standing at his gun (coop clients get
+	// the ragdoll profile of a soldier killed in a vehicle)
+	if (GetLinkedVehicle())
+	{
+		CoopAI::Trace("RAGDOLL %s: in a vehicle, animations kept (fallAndPlay=%d)", GetEntity()->GetName(), (int)fallAndPlay);
 		return;
 	}
 
@@ -3487,10 +3675,25 @@ void CPlayer::CreateVoiceListener()
 	if(gEnv->bMultiplayer && gEnv->bClient && !IsClient())
 	{
 		// remote players need a voice listener
-		if(!m_pVoiceListener)
+		// (co-op: only the players, who can speak. An AI soldier is a CPlayer
+		// too, and the co-op host runs as a network game: each soldier got a
+		// voice-chat stream that looped 200 ms of silence at full volume at
+		// the listener and never stopped; 64 of them took every one of FMOD's
+		// voices and the game went silent, the user's games of 2026-10-18 and
+		// 10-21)
+		if(!m_pVoiceListener && !strcmp(GetEntity()->GetClass()->GetName(), "Player"))
 		{
 			m_pVoiceListener = GetGameObject()->AcquireExtension("VoiceListener");
 		}
+	}
+}
+
+void CPlayer::ReleaseVoiceListener()
+{
+	if (m_pVoiceListener)
+	{
+		GetGameObject()->ReleaseExtension("VoiceListener");
+		m_pVoiceListener = NULL;
 	}
 }
 
@@ -3542,6 +3745,8 @@ void CPlayer::CameraShake(float angle,float shift,float duration,float frequency
 void CPlayer::ResetAnimations()
 {
 	ICharacterInstance *pCharacter = GetEntity()->GetCharacter(0);
+	if (!IsPlayer() && GetHealth() <= 0 && GetLinkedVehicle())
+		CoopAI::Trace("RESETANIMS %s (dead, in a vehicle)", GetEntity()->GetName());
 
 	if (pCharacter)
 	{
@@ -3571,6 +3776,10 @@ void CPlayer::SetHealth(int health )
 {
 	if(m_stats.isGrabbed)
 		health -=1;  //Trigger automatic thrown
+
+	// coop_god: players never lose health (single player and coop)
+	if (health < m_health && m_health > 0 && IsPlayer() && CoopAI::GodMode() && (CoopAI::GodMode() == 1 || (IsClient() && gEnv->bServer)))
+		health = (int)m_health;
 
 	float oldHealth = m_health;
 	CActor::SetHealth(health);
@@ -4045,12 +4254,25 @@ bool CPlayer::SetAspectProfile(EEntityAspects aspect, uint8 profile )
 
 bool CPlayer::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, int flags )
 {
+	CoopNetSerTrace(GetEntity(), (int)aspect, (int)profile, ser.IsReading());
+	if (CoopAI::DebugFlags() & 64)
+	{
+		int mark = 0x5A;
+		ser.Value("coopMarkA", mark);
+		if (ser.IsReading() && mark != 0x5A)
+			CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, true, 1000 + mark);
+	}
 	if (!CActor::NetSerialize(ser, aspect, profile, flags))
-		return false;
+		{ CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, ser.IsReading(), __LINE__); return false; }
 
 	if (aspect == ASPECT_HEALTH)
 	{
 		ser.Value("health", m_health, 'hlth');
+		// Crysis Coop: the server gives every player the single player's
+		// health (200 on Normal); its maximum is not sent: more health than
+		// this side's maximum is the new maximum
+		if (ser.IsReading() && m_health > m_maxHealth && CoopAI::IsCoopSession())
+			m_maxHealth = (int)m_health;
 		bool isFrozen = m_stats.isFrozen;
 		ser.Value("frozen", isFrozen, 'bool');
 		ser.Value("frozenAmount", m_frozenAmount, 'frzn');
@@ -4069,14 +4291,36 @@ bool CPlayer::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile
 			ser.FlagPartialRead();
 	}
 
-	if(m_pNanoSuit)													// nanosuit needs to be serialized before input
-		m_pNanoSuit->Serialize(ser, aspect);	// because jumping/punching/sprinting energy consumption will vary with suit settings
+	// Crysis Coop: whether an actor has a nanosuit is not the same on every
+	// machine (the local player always gets one, AI soldiers get one from
+	// their scripts on the server), so the stream says whether suit data
+	// follows; a machine that has no suit yet creates it
+	{
+		bool hasSuit = m_pNanoSuit != 0;
+		ser.Value("hasSuit", hasSuit, 'bool');
+		if (ser.IsReading() && hasSuit && !m_pNanoSuit)
+		{
+			m_pNanoSuit = new CNanoSuit();
+			m_pNanoSuit->Reset(this);
+		}
+		if (hasSuit && m_pNanoSuit)						// nanosuit needs to be serialized before input
+			m_pNanoSuit->Serialize(ser, aspect);	// because jumping/punching/sprinting energy consumption will vary with suit settings
+	}
+	if (CoopAI::DebugFlags() & 64)
+	{
+		int mark = 0x5B;
+		ser.Value("coopMarkB", mark);
+		if (ser.IsReading() && mark != 0x5B)
+			CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, true, 2000 + mark);
+	}
 
 	if (aspect == IPlayerInput::INPUT_ASPECT)
 	{
 		SSerializedPlayerInput serializedInput;
 		if (m_pPlayerInput && ser.IsWriting())
 			m_pPlayerInput->GetState(serializedInput);
+		else if (ser.IsWriting() && gEnv->bServer && !IsPlayer())
+			GetAIInputState(serializedInput);
 
 		serializedInput.Serialize(ser);
 
@@ -4086,6 +4330,13 @@ bool CPlayer::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile
 		}
 
 		ser.Value("VehicleViewRotation", m_vehicleViewDir, 'dir0');
+	}
+	if (CoopAI::DebugFlags() & 64)
+	{
+		int mark = 0x5C;
+		ser.Value("coopMarkC", mark);
+		if (ser.IsReading() && mark != 0x5C)
+			CoopNetSerFail(GetEntity(), (int)aspect, (int)profile, true, 3000 + mark);
 	}
 	return true;
 }
@@ -4192,6 +4443,19 @@ void CPlayer::FullSerialize( TSerialize ser )
 		{
 			SStagingParams stagingParams;
 			stagingParams.Serialize(ser);
+			// Crysis Coop: a checkpoint brings no staging back (the view
+			// limits and "no_move" lock of an intro, unstaged by the level
+			// long before): 0.11.46 saved Harbor's intro lock into harbor_01
+			// (its unlock had gone to the companion), every load of it left
+			// the host unable to move (the user's game, 2026-10-24). (By the
+			// level: during the load the server plays it as single player,
+			// IsCoopSession is false - the first fix never ran)
+			ILevel* pLevel = g_pGame->GetIGameFramework()->GetILevelSystem()->GetCurrentLevel();
+			if (stagingParams.bActive && pLevel && pLevel->GetLevelInfo() && CoopAI::IsCoopLevelName(pLevel->GetLevelInfo()->GetName()))
+			{
+				CryLogAlways("[CoopStage] the save had %s staged (%s): not brought back", GetEntity()->GetName(), stagingParams.bLocked ? "locked" : "view limits");
+				stagingParams = SStagingParams();
+			}
 			if (stagingParams.bActive || stagingParams.bActive != m_stagingParams.bActive)
 				StagePlayer(stagingParams.bActive, &stagingParams);
 		}
@@ -5544,8 +5808,28 @@ void CPlayer::GrabOnLadder(ELadderActionType reason)
 	if(m_pAnimatedCharacter)
 		m_pAnimatedCharacter->RequestPhysicalColliderMode(eColliderMode_PushesPlayersOnly, eColliderModeLayer_Game, "Player::GrabOnLadder");
 	
+	// Crysis Coop: the AI companion takes a ladder it knows, not by its look (the
+	// look comes to the host bent by the network, a grab by it was refused or
+	// put it wrong): onto the ladder by its height - from the floor at its top
+	// from there, else at its foot
+	const bool coopAgent = CoopAI::IsCoopSession() && ((IsClient() && CoopAgent::IsCompanion()) || (gEnv->bServer && CoopAgent::IsAgentPlayer(GetEntityId())));
+	if (coopAgent && (IsClient() || gEnv->bServer))
+	{
+		Matrix34 entryPos = GetEntity()->GetWorldTM();
+		const float z = entryPos.GetTranslation().z;
+		const bool fromTop = z > m_stats.ladderTop.z - 3.0f;
+		if (fromTop)
+			entryPos.SetTranslation(m_stats.ladderTop - (m_stats.ladderUpDir * 2.5f));
+		else
+			entryPos.SetTranslation(Vec3(m_stats.ladderBottom.x, m_stats.ladderBottom.y, min(max(z, m_stats.ladderBottom.z), m_stats.ladderTop.z - 2.4f)));
+		GetEntity()->SetWorldTM(entryPos);
+		GetEntity()->SetRotation(Quat(Matrix33::CreateOrientation(-m_stats.ladderOrientation, m_stats.ladderUpDir, g_PI)));
+		m_stats.playerRotation = GetEntity()->GetRotation();
+		CryLogAlways("[CoopLadder] %s takes hold of the ladder %s (%s; its top at %.1f %.1f %.1f)", GetEntity()->GetName(), fromTop ? "at its top" : "at its foot",
+			gEnv->bServer ? "the server" : "its own game", m_stats.ladderTop.x, m_stats.ladderTop.y, m_stats.ladderTop.z);
+	}
 	// SNH: moved this from IsLadderUsable
-	if (IsClient() || gEnv->bServer)	
+	else if (IsClient() || gEnv->bServer)
 	{
 		IMovementController* pMC = GetMovementController();
 		if(pMC)
@@ -5596,6 +5880,35 @@ void CPlayer::GrabOnLadder(ELadderActionType reason)
 	}
 }
 
+void CPlayer::CoopSetLadder(const Vec3& top, const Vec3& bottom, const Vec3& orient)
+{
+	m_stats.ladderTop = top;
+	m_stats.ladderBottom = bottom;
+	m_stats.ladderOrientation = orient;
+	m_stats.ladderUpDir = (top - bottom).GetNormalizedSafe(Vec3(0, 0, 1));
+}
+
+void CPlayer::CoopLeaveLadder(const Vec3* pTo)
+{
+	if (!m_stats.isOnLadder && !m_stats.isExitingLadder)
+		return;
+	// (a move onto the ladder's own line - a level's turn in place, an unlink
+	// or a put-back where he is - leaves him on it: off it he fell from half
+	// way up, the review)
+	if (pTo && m_stats.isOnLadder && !m_stats.isExitingLadder)
+	{
+		const Vec3 d = m_stats.ladderTop - m_stats.ladderBottom;
+		const float l2 = d.len2();
+		const float t = l2 > 0.0001f ? min(max((*pTo - m_stats.ladderBottom).Dot(d) / l2, 0.0f), 1.0f) : 0.0f;
+		if (pTo->GetSquaredDistance(m_stats.ladderBottom + d * t) < 0.5f * 0.5f)
+			return;
+	}
+	m_stats.isExitingLadder = false;
+	// (as the end of a step off its top: the others' games let go of him then
+	// even while they still show him stepping off; eLAT_None they would drop)
+	LeaveLadder(eLAT_ReachedEnd);
+}
+
 void CPlayer::RequestLeaveLadder(ELadderActionType reason)
 {
 	if(gEnv->bServer)
@@ -5613,6 +5926,12 @@ void CPlayer::LeaveLadder(ELadderActionType reason)
 	//If playing animation controlled exit, not leave until anim finishes
 	if(m_stats.isExitingLadder && reason!=eLAT_ReachedEnd && reason!=eLAT_Die)
 		return;
+	if (CoopAI::IsCoopSession())
+	{
+		const Vec3 at = GetEntity()->GetWorldPos();
+		CryLogAlways("[CoopLadder] %s off the ladder (%s; reason %d%s) at %.2f %.2f %.2f", GetEntity()->GetName(), gEnv->bServer ? "the server" : IsClient() ? "its own game" : "a copy",
+			(int)reason, reason == eLAT_ExitTop ? ": steps off its top" : "", at.x, at.y, at.z);
+	}
 
 	if(reason==eLAT_ExitTop)
 	{
@@ -5670,6 +5989,27 @@ void CPlayer::LeaveLadder(ELadderActionType reason)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CPlayer, SvRequestGrabOnLadder)
 {
+	// Crysis Coop: the AI companion by where it stands, not by its look (this
+	// copy's look is the network's, bent; its first use key the look query
+	// did not even exist yet): by the ladder's line, between its foot and top
+	if (CoopAI::IsCoopSession() && CoopAgent::IsAgentPlayer(GetEntityId()))
+	{
+		// (the ladder's line at its height: a leaning ladder's top is metres off
+		// its foot; a foot over the ground by 1.5 m it reaches)
+		const Vec3 at = GetEntity()->GetWorldPos();
+		const float h = params.topPos.z - params.bottomPos.z;
+		const float t = h > 0.01f ? min(max((at.z - params.bottomPos.z) / h, 0.0f), 1.0f) : 0.0f;
+		const Vec3 line = params.bottomPos + (params.topPos - params.bottomPos) * t;
+		const bool by = Vec3(at.x - line.x, at.y - line.y, 0.0f).GetLength() < 2.0f && at.z > params.bottomPos.z - 2.0f && at.z < params.topPos.z + 1.0f;
+		if (by && !m_stats.isOnLadder)
+		{
+			CoopSetLadder(params.topPos, params.bottomPos, params.ladderOrientation);
+			GrabOnLadder(static_cast<ELadderActionType>(params.reason));
+		}
+		else
+			CryLogAlways("[CoopLadder] the server refuses %s the ladder: %s", GetEntity()->GetName(), m_stats.isOnLadder ? "on one already" : "not by it");
+		return true;
+	}
 	if(IsLadderUsable() && m_stats.ladderTop.IsEquivalent(params.topPos) && m_stats.ladderBottom.IsEquivalent(params.bottomPos))
 	{
 		GrabOnLadder(static_cast<ELadderActionType>(params.reason));
@@ -5685,6 +6025,18 @@ IMPLEMENT_RMI(CPlayer, SvRequestLeaveLadder)
 		if(m_stats.ladderTop.IsEquivalent(params.topPos) && m_stats.ladderBottom.IsEquivalent(params.bottomPos))
 		{
 			LeaveLadder(static_cast<ELadderActionType>(params.reason));
+		}
+		else if (CoopAI::IsCoopSession())
+		{
+			// (a refused strafe or step off is sent again every frame: a line a second)
+			static float s_refusedAt = -100.0f;
+			const float now = gEnv->pTimer->GetCurrTime();
+			if (now - s_refusedAt > 1.0f)
+			{
+				s_refusedAt = now;
+				CryLogAlways("[CoopLadder] the server refuses %s off the ladder (reason %d): another ladder's (top %.2f %.2f %.2f, here %.2f %.2f %.2f)", GetEntity()->GetName(),
+					(int)params.reason, params.topPos.x, params.topPos.y, params.topPos.z, m_stats.ladderTop.x, m_stats.ladderTop.y, m_stats.ladderTop.z);
+			}
 		}
 	}
 	
@@ -5705,6 +6057,14 @@ IMPLEMENT_RMI(CPlayer, ClGrabOnLadder)
 
 	if(!IsClient() || (IsLadderUsable() && m_stats.ladderTop.IsEquivalent(params.topPos) && m_stats.ladderBottom.IsEquivalent(params.bottomPos)))
 	{
+		GrabOnLadder(static_cast<ELadderActionType>(params.reason));
+	}
+	// Crysis Coop: the server put him on it, his look has left it in the round
+	// trip (or the AI companion's, which never needed one): on it here too, or
+	// the server's copy is held on the ladder's line while he walks off below
+	else if (CoopAI::IsCoopSession())
+	{
+		CoopSetLadder(params.topPos, params.bottomPos, params.ladderOrientation);
 		GrabOnLadder(static_cast<ELadderActionType>(params.reason));
 	}
 	return true;
@@ -6697,4 +7057,49 @@ void CPlayer::SetPainEffect(float progress /* = 0.0f */)
 		pEngine->SetPostEffectParam("ScreenCondensation_CenterAmount", 1.0f);
 	}
 
+}
+
+
+//------------------------------------------------------------------------
+// Crysis Coop: what an AI soldier is doing, in the form of player input, so
+// clients can move and animate it like a remote player
+void CPlayer::GetAIInputState(SSerializedPlayerInput& input)
+{
+	SMovementState state;
+	if (GetMovementController())
+		GetMovementController()->GetMovementState(state);
+	input.stance = (uint8)GetStance();
+	Vec3 dir = state.aimDirection;
+	if (dir.IsZero())
+		dir = GetEntity()->GetWorldRotation().GetColumn1();
+	input.lookDirection = dir.GetNormalizedSafe(FORWARD_DIRECTION);
+	input.bodyDirection = GetEntity()->GetWorldRotation().GetColumn1();
+	Vec3 v = m_stats.velocity;
+	v.z = 0.0f;
+	const float maxSpeed = max(0.1f, GetStanceMaxSpeed(GetStance()));
+	float len = v.GetLength() / maxSpeed;
+	input.sprint = len > 1.05f;
+	if (len > 1.0f)
+		len = 1.0f;
+	input.deltaMovement = (len > 0.05f) ? v.GetNormalizedSafe(ZERO) * len : Vec3(ZERO);
+	input.leanl = input.leanr = false;
+}
+
+//------------------------------------------------------------------------
+// Crysis Coop (client): an AI soldier's movement received from the server
+void CPlayer::CoopApplyAIInput(uint8 stance, const Vec3& move, const Vec3& look, bool sprint)
+{
+	if (gEnv->bServer || IsPlayer() || GetHealth() <= 0)
+		return;
+	if (!m_pPlayerInput)
+	{
+		m_pPlayerInput = std::make_unique<CNetPlayerInput>(this);
+		GetGameObject()->EnablePostUpdates(this);
+	}
+	SSerializedPlayerInput input;
+	input.stance = stance;
+	input.deltaMovement = move;
+	input.lookDirection = look.GetNormalizedSafe(FORWARD_DIRECTION);
+	input.sprint = sprint;
+	m_pPlayerInput->SetState(input);
 }

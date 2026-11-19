@@ -502,7 +502,12 @@ function TeamInstantAction:SetupPlayer(player)
 		return;
 	end
 	player.ammoCapacity = {};
-	for ammo, capacity in pairs(C.AMMO_CAPACITY) do
+	-- CXP coop: the single player capacities of the Player script (CXP sets its
+	-- own in Scripts/Entities/actor/player.lua), the co-op table only if there
+	-- is none: with C.AMMO_CAPACITY the joining player got other limits than
+	-- the host, whose player keeps the Player script's (2026-11-19)
+	local capacities = (Player and Player.ammoCapacity) or C.AMMO_CAPACITY;
+	for ammo, capacity in pairs(capacities) do
 		player.ammoCapacity[ammo] = capacity;
 	end
 	if (player.inventory) then

@@ -94,7 +94,11 @@ public:
 	// SetFragmentParams помечает пулю как осколок и задаёт падение урона,
 	// GetFragmentDamage считает урон осколка по расстоянию от точки взрыва.
 	virtual void SpawnFragments(const Vec3 &pos);
-	void SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance);
+	void SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance, bool visualOnly = false);
+	// CXP coop: the fragments' launch, shared by the server (real ones) and the clients
+	// (visual only: seen and heard, no damage - the server's fragments do it)
+	static int LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos, EntityId ownerId, EntityId weaponId, int fmId, bool visualOnly);
+	static void SpawnVisualFragments(const ExplosionInfo &explosionInfo);
 	bool IsFragment() const { return m_isFragment; }
 	int GetFragmentDamage(const Vec3 &hitPos) const;
 
@@ -170,6 +174,8 @@ protected:
 	bool			m_isFragment;
 	float			m_fragDamageDropPerMeter;
 	float			m_fragDamageDropMinDistance;
+	// CXP coop: a client's fragment only for the view (no hit is sent)
+	bool			m_fragmentVisualOnly;
   
 	bool      m_firstDropApplied;
 	Vec3			m_initial_pos;

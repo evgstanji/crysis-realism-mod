@@ -117,6 +117,26 @@ flashbangBaseTime(2.5f)
 	reader.Read("flashbangBaseTime", flashbangBaseTime);
 }
 
+// CXP: настройки осколков из блока <fragments>. Тип урона здесь только запоминаем
+// строкой, а в номер переводим при взрыве: при загрузке XML правил игры ещё может не быть.
+SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
+: count(0)
+, damage(0)
+, speed(0.0f)
+, damageDropPerMeter(0.0f)
+, damageDropMinDistance(0.0f)
+, hitType("bullet")
+{
+	CItemParamReader reader(fragments);
+	reader.Read("count", count);
+	reader.Read("ammo_type", ammoType);
+	reader.Read("damage", damage);
+	reader.Read("speed", speed);
+	reader.Read("damage_drop_per_meter", damageDropPerMeter);
+	reader.Read("damage_drop_min_distance", damageDropMinDistance);
+	reader.Read("hit_type", hitType);
+}
+
 STrailParams::STrailParams(const IItemParamsNode* trail)
 :	sound(0)
 , effect(0)
@@ -177,6 +197,7 @@ SAmmoParams::SAmmoParams(const IItemParamsNode* pItemParams_, const IEntityClass
 , pCollision(0)
 , pExplosion(0)
 , pFlashbang(0)
+, pFragments(0)
 , pWhiz(0)
 , pRicochet(0)
 , pTrail(0)
@@ -194,6 +215,7 @@ SAmmoParams::~SAmmoParams()
 	delete pCollision;
 	delete pExplosion;
 	delete pFlashbang;
+	delete pFragments;
 	delete pWhiz;
 	delete pRicochet;
 	delete pTrail;
@@ -222,6 +244,7 @@ void SAmmoParams::Init(const IItemParamsNode* pItemParams_, const IEntityClass* 
 	LoadCollision();
 	LoadExplosion();
 	LoadFlashbang();
+	LoadFragments();
 	LoadTrailsAndWhizzes();
 }
 
@@ -432,6 +455,14 @@ void SAmmoParams::LoadFlashbang()
 	const IItemParamsNode* flashbang = pItemParams->GetChild("flashbang");
 	if (flashbang)
 		pFlashbang = new SFlashbangParams(flashbang);
+}
+
+// CXP: блок <fragments> есть только у тех снарядов, которым нужны осколки
+void SAmmoParams::LoadFragments()
+{
+	const IItemParamsNode* fragments = pItemParams->GetChild("fragments");
+	if (fragments)
+		pFragments = new SFragmentParams(fragments);
 }
 
 void SAmmoParams::LoadTrailsAndWhizzes()

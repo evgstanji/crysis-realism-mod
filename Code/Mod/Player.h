@@ -780,6 +780,11 @@ protected:
 
 	SPlayerStats		m_stats;
 	SPlayerParams		m_params;
+
+	// CXP (вариант Б): запрос усиленного прыжка от ввода (кнопка прыжка удержана
+	// >= g_strengthJumpHoldTime в режиме СИЛЫ). Одноразовый: сбрасывается в
+	// CPlayerMovement::ProcessOnGroundOrJumping при исполнении прыжка.
+	bool m_bWantStrengthJump = false;
 	
 	std::unique_ptr<IPlayerInput> m_pPlayerInput;
 

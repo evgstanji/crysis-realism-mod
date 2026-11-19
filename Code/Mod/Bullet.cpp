@@ -63,7 +63,10 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 
 			bool ok = true;
 
-			if(!gEnv->bMultiplayer && pActor && pActor->IsPlayer())
+			// CXP: проверка ниже пропускает пули игрока по тем, кто ему не враг: по своим
+			// бойцам и по самому игроку. Осколок задевает всех без разбора - и бросившего,
+			// и своих, поэтому для осколков проверку не делаем.
+			if(!gEnv->bMultiplayer && pActor && pActor->IsPlayer() && !m_isFragment)
 			{
 				IActor* pAITarget = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pTarget->GetId());
 				if(pAITarget && pTarget->GetAI() && !pTarget->GetAI()->IsHostile(pActor->GetEntity()->GetAI(),false))
@@ -84,7 +87,9 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 				hitInfo.bulletType = m_pAmmoParams->bulletType;
 				if (!hitInfo.remote)
 					hitInfo.seq=m_seq;
-				hitInfo.damage = m_damage;
+				// CXP: у осколка урон падает с расстоянием от точки взрыва. У обычной пули
+				// падение урона потом посчитает её оружие в CGameRules::ServerHit.
+				hitInfo.damage = m_isFragment ? GetFragmentDamage(pCollision->pt) : m_damage;
 
 				if (m_weaponId)
 				{

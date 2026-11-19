@@ -62,6 +62,21 @@ struct SFlashbangParams
 	SFlashbangParams(const IItemParamsNode* flashbang);
 };
 
+// CXP: осколки, разлетающиеся при взрыве снаряда. Читаются из блока <fragments>
+// в XML патрона, выпускаются в CProjectile::SpawnFragments.
+struct SFragmentParams
+{
+	int		count;									// сколько осколков выпустить
+	string	ammoType;								// имя патрона-осколка (XML из папки Ammo)
+	int		damage;									// урон осколка у самой точки взрыва
+	float	speed;									// скорость осколка, м/с (0 = скорость из XML патрона-осколка)
+	float	damageDropPerMeter;			// сколько урона осколок теряет за каждый метр от точки взрыва
+	float	damageDropMinDistance;	// до этого расстояния от взрыва урон не падает
+	string	hitType;								// тип урона; "bullet" - осколок считается пулей
+
+	SFragmentParams(const IItemParamsNode* fragments);
+};
+
 struct STrailParams
 {
 	const char* sound;
@@ -120,6 +135,7 @@ struct SAmmoParams
 	SCollisionParams*			pCollision;
 	SExplosionParams*			pExplosion;
 	SFlashbangParams*			pFlashbang;
+	SFragmentParams*			pFragments;		// CXP: 0, если в XML нет блока <fragments>
 	SWhizParams*					pWhiz;
 	SWhizParams*					pRicochet;
 	STrailParams*					pTrail;
@@ -143,6 +159,7 @@ private:
 	void LoadCollision();
 	void LoadExplosion();
 	void LoadFlashbang();
+	void LoadFragments();	// CXP
 	void LoadTrailsAndWhizzes();
 };
 

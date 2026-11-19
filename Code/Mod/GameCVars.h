@@ -73,6 +73,27 @@ struct SCVars
 	float dt_time;
 	float dt_meleeTime;
 
+	// CXP: порог удержания кнопки прыжка в режиме СИЛЫ (сек) для усиленного прыжка
+	float g_strengthJumpHoldTime;
+	// CXP: стоимость энергии за усиленный прыжок в режиме СИЛЫ
+	float g_strengthJumpCost;
+	// CXP: лаг оружия за камерой
+	float g_weaponInertiaMultiplayer;
+	// CXP: как быстро будет сводиться целик с мушкой
+	float g_ironSightInertiaMultiplayer;
+	// CXP: кратность приближения простого прицела (не оптики). 1.0 = без изменения FOV
+	float g_ironSightFovScale;
+	// CXP: множитель массы трупа-рэгдолла (тяжелее = меньше летает от пуль). 1.0 = ваниль
+	float g_ragdollMassScale;
+	// CXP: гравитация трупа-рэгдолла (сильнее прижимает к земле). Ваниль = 15.0
+	float g_ragdollGravity;
+	// CXP: множитель импульса смерти (насколько тело отлетает от смертельного попадания). 1.0 = ваниль
+	float g_deathImpulseScale;
+	// CXP: множитель скорости ходьбы в прицеле (мушка и оптика). 0.35 = ваниль
+	float g_ironSightSpeedScale;
+	// CXP: потолок числа осколков на один взрыв. 0 = без ограничения
+	int   g_fragmentsMaxCount;
+
 	int   sv_votingTimeout;
   int   sv_votingCooldown;
   float sv_votingRatio;

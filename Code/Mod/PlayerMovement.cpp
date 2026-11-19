@@ -1125,8 +1125,11 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 				}
 				else if(mode == NANOMODE_STRENGTH)
 				{
-					// marcok: always perform strength jump
-					mult = 4.7f;
+					// CXP (вариант Б): усиленный прыжок только по удержанию кнопки
+					// (флаг ставит CPlayerInput по таймеру g_strengthJumpHoldTime).
+					// Для удалённых игроков (MP) оставлено ванильное поведение.
+					if (m_player.m_bWantStrengthJump || isRemoteClient)
+						mult = 4.7f;
 			}
 			}
 			
@@ -1176,11 +1179,12 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 			CNanoSuit *pSuit = m_player.GetNanoSuit();
 			if(pSuit && pSuit->GetMode() == NANOMODE_STRENGTH)
 			{
-				if (pSuit->GetSuitEnergy() >= 70.0f)
+				if (pSuit->GetSuitEnergy() >= g_pGameCVars->g_strengthJumpCost)
 				{
 					if(m_stats.inZeroG)
 						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-10.0f);
- 					else 
+					// CXP: платим энергией/звуком только за реально усиленный прыжок
+					else if (pPlayer->m_bWantStrengthJump || isRemoteClient)
 					{
 						if (g_pGameCVars->dt_enable)
 						{
@@ -1188,7 +1192,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 							pSuit->Tap(eNA_None);
 						}
 
-						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-70.0f);
+						pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-g_pGameCVars->g_strengthJumpCost);
 						pSuit->PlaySound(STRENGTH_JUMP_SOUND, (pSuit->GetSlotValue(NANOSLOT_STRENGTH))*0.01f);
 
 						// Report super jump to AI system.
@@ -1201,6 +1205,9 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 					}
 				}
 			}
+
+			// CXP: запрос усиленного прыжка одноразовый - гасим после исполнения прыжка
+			pPlayer->m_bWantStrengthJump = false;
 
 			if(pSuit && pSuit->GetMode() == NANOMODE_SPEED)
 			{

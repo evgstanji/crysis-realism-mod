@@ -89,6 +89,15 @@ public:
 
 	
 	virtual void Explode(bool destroy, bool impact=false, const Vec3 &pos=ZERO, const Vec3 &normal=FORWARD_DIRECTION, const Vec3 &vel=ZERO, EntityId targetId=0 );
+
+	// CXP: осколки. SpawnFragments выпускает их при взрыве (по блоку <fragments> в XML),
+	// SetFragmentParams помечает пулю как осколок и задаёт падение урона,
+	// GetFragmentDamage считает урон осколка по расстоянию от точки взрыва.
+	virtual void SpawnFragments(const Vec3 &pos);
+	void SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance);
+	bool IsFragment() const { return m_isFragment; }
+	int GetFragmentDamage(const Vec3 &hitPos) const;
+
 	virtual void TrailSound(bool enable, const Vec3 &dir=Vec3(0.0f,1.0f,0.0f));
 	virtual void WhizSound(bool enable, const Vec3 &pos, const Vec3 &dir);
 	virtual void TrailEffect(bool enable, bool underWater = false);
@@ -156,6 +165,11 @@ protected:
   int       m_hitTypeId;
 	bool			m_destroying;
 	bool			m_tracked;
+
+	// CXP: эта пуля - осколок взрыва (см. SetFragmentParams)
+	bool			m_isFragment;
+	float			m_fragDamageDropPerMeter;
+	float			m_fragDamageDropMinDistance;
   
 	bool      m_firstDropApplied;
 	Vec3			m_initial_pos;

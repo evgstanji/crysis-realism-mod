@@ -28,6 +28,7 @@ History:
 
 #include "Weapon.h"
 #include "WeaponSystem.h"
+#include "Projectile.h"	// CXP: CProjectile::IsFragment в ServerHit
 #include "Radio.h"
 #include "SoundMoods.h"
 #include "IWorldQuery.h"
@@ -189,7 +190,15 @@ void CGameRules::ServerHit(const HitInfo &hitInfo)
 {
 	HitInfo info(hitInfo);
 
-	if (IItem *pItem=gEnv->pGame->GetIGameFramework()->GetIItemSystem()->GetItem(info.weaponId))
+	// CXP: здесь урон пули заменяется уроном её оружия с падением по дистанции от стрелка.
+	// У осколка "оружие" - граната (OffHand), и вместо урона осколка встал бы урон
+	// гранаты, а при несовпадении типа урона - ноль. Поэтому у осколка урон не трогаем:
+	// он уже посчитан в CBullet (CProjectile::GetFragmentDamage).
+	CProjectile *pHitProjectile = g_pGame->GetWeaponSystem()->GetProjectile(info.projectileId);
+	bool isFragmentHit = pHitProjectile && pHitProjectile->IsFragment();
+
+	IItem *pItem = isFragmentHit ? 0 : gEnv->pGame->GetIGameFramework()->GetIItemSystem()->GetItem(info.weaponId);
+	if (pItem)
 	{
 		if (CWeapon *pWeapon=static_cast<CWeapon *>(pItem->GetIWeapon()))
 		{

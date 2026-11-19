@@ -5017,6 +5017,36 @@ namespace
 			|| !stricmp(type, "Entity:Material") || !stricmp(type, "Entity:MaterialParam");
 	}
 
+	// CXPCoop: the engine plays a player's own screen effects (suit mode
+	// switch, being hit, drowning, death, explosion flashes...) with the
+	// material effect graphs of Libs/MaterialEffects/FlowGraphs. Every machine
+	// starts them for its own player only, so they are not the level's
+	// presentation: on the host they are the host's own, and mirroring them
+	// put his suit mode tint, hit interference and camera shake on every
+	// client's screen (and into a late joiner's replay). Such a graph is known
+	// by its MaterialFX:HUDStartFX node, the node the material effects start
+	// it with.
+	std::map<IFlowGraph*, bool> s_playerFxGraphs;   // graph -> a player effect graph (cleared with a new level)
+
+	bool IsPlayerEffectGraph(IFlowGraph* pGraph, const char* type)
+	{
+		std::map<IFlowGraph*, bool>::iterator it = s_playerFxGraphs.find(pGraph);
+		if (it != s_playerFxGraphs.end())
+			return it->second;
+		bool fx = false;
+		IFlowNodeIteratorPtr pNodes = pGraph->CreateNodeIterator();
+		TFlowNodeId id;
+		while (!fx && pNodes && pNodes->Next(id))
+		{
+			const char* nodeType = pGraph->GetNodeTypeName(id);
+			fx = nodeType && !stricmp(nodeType, "MaterialFX:HUDStartFX");
+		}
+		s_playerFxGraphs.insert(std::make_pair(pGraph, fx));
+		if (fx)
+			CryLogAlways("[CoopFlow] a player effect graph (its first node here %s) stays on the host: not mirrored to the clients", type);
+		return fx;
+	}
+
 	// Cutscenes place the player with flow nodes (Entity:BeamEntity,
 	// Entity:EntityPos, Movement:MoveEntityTo / RotateEntityTo). On the
 	// server that moves a joined player's entity only: his position belongs
@@ -5354,7 +5384,8 @@ namespace
 				WatchPlayerMover(pGraph, to.node, type, to.port);
 			if (gEnv->bServer)
 				WatchFlow(pGraph, from, to, type);
-			const bool mirror = gEnv->bServer && CoopAI::IsCoopSession() && IsMirroredType(type) && stricmp(type, "HUD:ProgressBar");
+			const bool mirror = gEnv->bServer && CoopAI::IsCoopSession() && IsMirroredType(type) && stricmp(type, "HUD:ProgressBar")
+				&& !IsPlayerEffectGraph(pGraph, type);
 			// dialogs (and in single player every presentation node) go to the trace
 			const bool trace = CoopAI::TraceOn() && (!strnicmp(type, "Dialog:", 7) || (!mirror && IsMirroredType(type)));
 			if (!mirror && !trace)
@@ -5394,6 +5425,7 @@ namespace
 	{
 		// (a graph's address may be another graph's in the next level)
 		s_watchGraphs.clear();
+		s_playerFxGraphs.clear();
 		s_mirrorNodes.clear();
 		s_mirrorInitialized.clear();
 		s_mirrorGraph = 0;

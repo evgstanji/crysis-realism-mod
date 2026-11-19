@@ -576,6 +576,26 @@ void SCVars::InitCVars(IConsole *pConsole)
 	assert(pVehicleQuality);
 
   NetInputChainInitCVars();
+
+	// CXP coop: the console variables CXP sets for THIS machine's own player
+	// (CXP_SuitLogic: the suit mode's view; CXP_Loadout: the weight's speed and
+	// weapon inertia) stay this machine's own. A server sends its console
+	// variables to every client: the host's suit mode changed the friend's
+	// field of view and colors too (the user's test of 2026-11-19). Flagged on
+	// every machine at start, before any connection, as the co-op mod does with
+	// its own settings (a client with the flag that the host still sent the
+	// variable to would be disconnected).
+	{
+		static const char* cxpOwnCVars[] = {
+			"cl_fov", "cl_bob", "cl_camera_noise", "r_Brightness", "r_Contrast",
+			"g_walkMultiplier", "g_weaponInertiaMultiplayer", "g_ironSightInertiaMultiplayer",
+		};
+		for (int i = 0; i < (int)(sizeof(cxpOwnCVars) / sizeof(cxpOwnCVars[0])); ++i)
+			if (ICVar* pVar = pConsole->GetCVar(cxpOwnCVars[i]))
+				pVar->SetFlags(pVar->GetFlags() | VF_NOT_NET_SYNCED);
+			else
+				CryLogAlways("[CXP] console variable %s not found: it stays synced by the server", cxpOwnCVars[i]);
+	}
 }
 
 //------------------------------------------------------------------------

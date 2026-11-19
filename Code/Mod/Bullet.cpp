@@ -66,7 +66,9 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 		}
 
 		//Only process hits that have a target
-		if(pTarget)
+		// CXP coop: a client's visual-only fragment sends no hit (the server's own
+		// fragments do the damage) and tells the AI nothing
+		if(pTarget && !m_fragmentVisualOnly)
 		{
 			Vec3 dir(0, 0, 0);
 			if (pCollision->vloc[0].GetLengthSquared() > 1e-6f)
@@ -135,7 +137,7 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 
 			}
 		}
-		else
+		else if (!m_fragmentVisualOnly)
 		{
 			// Notify AI
 			// The above case only catches entity vs. entity hits, the AI is interested in all hits.

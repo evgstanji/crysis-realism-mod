@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------
 #include "StdAfx.h"
 #include "CoopAI.h"
+#include "CXPCoopRules.h"	// CXP coop: single player rules in a co-op campaign
 #include "HUD.h"
 #include "HUDRadar.h"
 #include "HUDSilhouettes.h"
@@ -379,7 +380,8 @@ void CHUD::TrackProjectiles(CPlayer* pPlayerActor)
 		return;
 	}
 
-	if ((g_pGameCVars->g_difficultyLevel > 3) && !gEnv->bMultiplayer)
+	// CXP coop: no grenade marker on Delta in a co-op campaign either
+	if ((g_pGameCVars->g_difficultyLevel > 3) && !CXP_UseMPRules())
 		return;
 
 	if(!m_animFriendlyProjectileTracker.IsLoaded())

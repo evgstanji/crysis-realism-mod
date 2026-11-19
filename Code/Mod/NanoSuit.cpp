@@ -422,7 +422,7 @@ void CNanoSuit::Update(float frameTime)
 	else
 	{
 		// CXP coop: single player recharge times (armor / moving / other modes) in a co-op campaign
-		if (CXP_UseMPRules())
+		if (CXP_UseMPSuitRules())
 			rechargeTime=g_pGameCVars->g_playerSuitEnergyRechargeTimeMultiplayer;
 		else
 		{
@@ -620,7 +620,7 @@ void CNanoSuit::SetSuitEnergy(float value, bool playerInitiated /* = false */)
 		m_pOwner->GetGameObject()->ChangedNetworkState(CPlayer::ASPECT_NANO_SUIT_ENERGY);
 
 	// CXP coop: the recharge delay after spending energy also in a co-op campaign
-	if (!CXP_UseMPRules())
+	if (!CXP_UseMPSuitRules())
 	{
 		if (value < m_energy)
 		{
@@ -660,7 +660,7 @@ void CNanoSuit::SetSuitEnergy(float value, bool playerInitiated /* = false */)
 					pMaterialEffects->ExecuteEffect(id, params);
 				}
 			}*/
-			if (CXP_UseMPRules() && ((value/NANOSUIT_ENERGY)<=0.2f) && (m_energy>value) && g_pGameCVars->g_mpSpeedRechargeDelay) // if we cross the 20% boundary we don't regenerate for 3secs
+			if (CXP_UseMPSuitRules() && ((value/NANOSUIT_ENERGY)<=0.2f) && (m_energy>value) && g_pGameCVars->g_mpSpeedRechargeDelay) // if we cross the 20% boundary we don't regenerate for 3secs
 				m_energyRechargeDelay=3.0f;
 		}
 
@@ -677,7 +677,7 @@ void CNanoSuit::Hit(int damage)
 	//server only
 
 	// CXP coop: a hit delays the health regeneration as in single player
-	if (CXP_UseMPRules())
+	if (CXP_UseMPSuitRules())
 		m_energyRechargeDelay = MAX(m_energyRechargeDelay, 3.0f);
 	else
 		m_healthRegenDelay = fabsf(g_pGameCVars->g_playerSuitHealthRegenDelay);
@@ -1529,7 +1529,7 @@ float CNanoSuit::GetSprintMultiplier(bool strafing)
 	if(m_pOwner && !m_pOwner->GetActorStats()->inZeroG && m_currentMode == NANOMODE_SPEED && m_startedSprinting)
 	{
 		// CXP coop: the single player speed mode (g_suitSpeedMult) in a co-op campaign
-		if (CXP_UseMPRules())
+		if (CXP_UseMPSuitRules())
 		{
 			if(m_energy >= 1.0f)
 			{
@@ -1599,7 +1599,7 @@ void CNanoSuit::UpdateSprinting(float &recharge, const SPlayerStats &stats, floa
 				}
 
 				//recharge -= std::max(1.0f, g_pGameCVars->g_suitSpeedEnergyConsumption*frametime);
-				float consumption=CXP_UseMPRules()?g_pGameCVars->g_suitSpeedEnergyConsumptionMultiplayer:g_pGameCVars->g_suitSpeedEnergyConsumption;
+				float consumption=CXP_UseMPSuitRules()?g_pGameCVars->g_suitSpeedEnergyConsumptionMultiplayer:g_pGameCVars->g_suitSpeedEnergyConsumption;
 				recharge -= m_pOwner->ShouldSwim()?consumption*1.25f:consumption;
 			}
 			else

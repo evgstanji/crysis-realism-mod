@@ -43,7 +43,6 @@ CProjectile::CProjectile()
 	m_isFragment(false),
 	m_fragDamageDropPerMeter(0.0f),
 	m_fragDamageDropMinDistance(0.0f),
-	m_fragmentVisualOnly(false),
 	m_remote(false),
 	m_totalLifetime(0.0f),
 	m_scaledEffectval(0.0f),
@@ -805,43 +804,17 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 // Сделано по образцу дроби дробовика (CShotgun::Shoot): SpawnAmmo -> SetParams -> Launch.
 void CProjectile::SpawnFragments(const Vec3 &pos)
 {
-	// CXP coop: the real fragments come only from the server's projectile (Explode);
-	// a client sees its own visual copy from CGameRules::ClientExplosion
-	LaunchFragments(m_pAmmoParams, pos, m_ownerId, m_weaponId, m_fmId, false);
-}
-
-//------------------------------------------------------------------------
-// CXP coop: a client of a network game gets the blast through ClientExplosion
-// (effect_class = the exploding ammo's class) and launches the same fragments
-// from its <fragments> block, only for the view: no hit is sent from them
-// (CBullet::HandleEvent), the server's fragments do the damage once. Their
-// directions are random, as the server's are: the same cloud, not the same bullets.
-void CProjectile::SpawnVisualFragments(const ExplosionInfo &explosionInfo)
-{
-	if (explosionInfo.effect_class.empty())
-		return;
-	IEntityClass *pClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(explosionInfo.effect_class.c_str());
-	const SAmmoParams *pAmmoParams = pClass ? g_pGame->GetWeaponSystem()->GetAmmoParams(pClass) : 0;
-	if (!pAmmoParams || !pAmmoParams->pFragments)
-		return;
-	LaunchFragments(pAmmoParams, explosionInfo.pos, explosionInfo.shooterId, explosionInfo.weaponId, 0, true);
-}
-
-//------------------------------------------------------------------------
-// CXP: the launch itself (was the body of SpawnFragments)
-int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos, EntityId ownerId, EntityId weaponId, int fmId, bool visualOnly)
-{
-	const SFragmentParams *pFragments = pAmmoParams ? pAmmoParams->pFragments : 0;
+	const SFragmentParams *pFragments = m_pAmmoParams->pFragments;
 	if (!pFragments || pFragments->count <= 0)
-		return 0;
+		return;
 
 	// Класс осколка ищем по имени здесь, а не при чтении XML: XML гранаты читается
 	// раньше XML осколка (по алфавиту), и в тот момент класса осколка ещё нет.
 	IEntityClass *pFragmentClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(pFragments->ammoType.c_str());
 	if (!pFragmentClass)
 	{
-		GameWarning("CXP: fragment ammo '%s' not found (exploding ammo '%s')", pFragments->ammoType.c_str(), pAmmoParams->pEntityClass->GetName());
-		return 0;
+		GameWarning("CXP: fragment ammo '%s' not found (exploding ammo '%s')", pFragments->ammoType.c_str(), GetEntity()->GetClass()->GetName());
+		return;
 	}
 
 	int count = pFragments->count;
@@ -867,8 +840,8 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 
 		// Хозяин осколка - тот, кто бросил гранату: убийство засчитывается ему.
 		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
-		pFragment->SetParams(ownerId, 0, weaponId, fmId, pFragments->damage, hitTypeId);
-		pFragment->SetFragmentParams(pFragments->damageDropPerMeter, pFragments->damageDropMinDistance, visualOnly);
+		pFragment->SetParams(m_ownerId, 0, m_weaponId, m_fmId, pFragments->damage, hitTypeId);
+		pFragment->SetFragmentParams(pFragments->damageDropPerMeter, pFragments->damageDropMinDistance);
 
 		// SetParams велит пуле не сталкиваться с хозяином (чтобы стрелок не попадал
 		// сам в себя). Осколок должен задевать и бросившего - снимаем это исключение.
@@ -893,19 +866,17 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 	}
 
 	// CXP: one line a blast - how many fragments came out (checking the co-op game)
-	CryLogAlways("[CXP] %s: %d of %d fragments (%s)%s at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
-		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visualOnly ? " for the view" : "", pos.x, pos.y, pos.z,
+	CryLogAlways("[CXP] %s: %d of %d fragments (%s) at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
+		GetEntity()->GetClass()->GetName(), spawned, count, pFragments->ammoType.c_str(), pos.x, pos.y, pos.z,
 		(int)gEnv->bServer, (int)gEnv->bClient, (int)gEnv->bMultiplayer);
-	return spawned;
 }
 
 //------------------------------------------------------------------------
 // CXP: помечает пулю как осколок. Падение урона хранится в самой пуле, потому что
 // у осколка нет своего режима огня, который обычно считает падение урона.
-void CProjectile::SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance, bool visualOnly)
+void CProjectile::SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance)
 {
 	m_isFragment = true;
-	m_fragmentVisualOnly = visualOnly;
 	m_fragDamageDropPerMeter = damageDropPerMeter;
 	m_fragDamageDropMinDistance = damageDropMinDistance;
 }

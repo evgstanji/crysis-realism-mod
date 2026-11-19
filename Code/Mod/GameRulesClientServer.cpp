@@ -495,10 +495,6 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 	// tells its hits by them, a vehicle's damage never reaches a client)
 	if (!gEnv->bServer)
 		CoopAgent::OnExplosion(explosionInfo.shooterId, explosionInfo.weaponId, explosionInfo.pos);
-	// CXP coop: a client sees the blast's fragments too - only for the view, the
-	// server's fragments do the damage (CProjectile::SpawnVisualFragments)
-	if (!gEnv->bServer)
-		CProjectile::SpawnVisualFragments(explosionInfo);
 
 	if (gEnv->bServer)
   {

@@ -927,7 +927,7 @@ void CPlayer::Update(SEntityUpdateContext& ctx, int updateSlot)
 			float healthThrHigh = g_pGameCVars->g_playerLowHealthThreshold2;
 			float healthThrLow = g_pGameCVars->g_playerLowHealthThreshold;
 			// CXP coop: the single player low health thresholds (diff_bauer.cfg) in a co-op campaign
-			if(CXP_UseMPRules())
+			if(CXP_UseMPSuitRules())
 			{
 				healthThrLow = g_pGameCVars->g_playerLowHealthThresholdMultiplayer;
 				healthThrHigh = g_pGameCVars->g_playerLowHealthThreshold2Multiplayer;

@@ -1016,7 +1016,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 		NETINPUT_TRACE(m_player.GetEntityId(), sprintMult);
 
 		// CXP coop: the single player sprint in a co-op campaign
-		if (CXP_UseMPRules())
+		if (CXP_UseMPSuitRules())
 		{
 			if ((m_actions & ACTION_SPRINT) && !m_player.m_stats.bIgnoreSprinting)
 				move *= m_params.sprintMultiplier * sprintMult ;
@@ -1030,13 +1030,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 
 	//player movement dont need the m_frameTime, its handled already in the physics
 	float scale = m_player.GetStanceMaxSpeed(m_player.GetStance());
-	// CXP coop: in single player the player walks at 75% of the stance speed, in
-	// a network game at 100% - co-op players ran a third faster than in CXP. In a
-	// co-op campaign every human player gets the 75%, on every machine: the server
-	// moves a remote player from his input (no position is sent), so the server
-	// and his own game must use the same speed. The AI keeps 100%, as in single player.
-	const bool cxpSPPlayerSpeed = CXP_UseMPRules() ? false : (gEnv->bMultiplayer ? m_player.IsPlayer() : m_player.IsClient());
-	if (cxpSPPlayerSpeed)
+	if (m_player.IsClient() && !gEnv->bMultiplayer)
 		move *= scale*0.75f;
 	else
 		move *= scale;
@@ -1239,11 +1233,7 @@ void CPlayerMovement::ProcessOnGroundOrJumping(CPlayer& player)
 		}
 	}
 
-	// CXP coop: g_walkMultiplier (level design, CXP_Loadout's weight) works in a
-	// co-op campaign too, for this machine's own player only: the host is also the
-	// server, so his speed is the same on both sides; a friend's stays 1 on both
-	// sides (CXP_Loadout sets the cvar only for the local player, on the server)
-	if(m_player.IsClient() && !CXP_UseMPRules())
+	if(m_player.IsClient() && !gEnv->bMultiplayer)
 		move *= g_pGameCVars->g_walkMultiplier; //global speed adjuster used by level design
 
 	//CryLogAlways("%s speed: %.1f  stanceMaxSpeed: %.1f  sprintMult: %.1f  suitSprintMult: %.1f", m_player.GetEntity()->GetName(), move.len(), scale, m_params.sprintMultiplier, sprintMult);
@@ -1410,7 +1400,7 @@ void CPlayerMovement::AdjustMovementForEnvironment( Vec3& move, bool sprinting )
 	if(CNanoSuit *pSuit = m_player.GetNanoSuit())
 	{
 		// CXP coop: the single player speed mode formula in a co-op campaign
-		if (CXP_UseMPRules())
+		if (CXP_UseMPSuitRules())
 		{
 			if(pSuit->GetMode() == NANOMODE_SPEED)
 			{

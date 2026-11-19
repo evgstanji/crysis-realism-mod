@@ -12,7 +12,6 @@ History:
 *************************************************************************/
 #include "StdAfx.h"
 #include "IronSight.h"
-#include "CXPCoopRules.h"	// CXP coop: single player rules in a co-op campaign
 #include "Player.h"
 #include "GameCVars.h"
 #include "Single.h"
@@ -992,7 +991,7 @@ void CIronSight::ClearBlur()
 bool CIronSight::UseAlternativeIronSight() const
 {
 	bool weaponSupport = m_zoomparams.support_FC_IronSight;
-	bool diffEnabled = g_pGameCVars->g_difficultyLevel < 4 || CXP_UseMPRules();	// CXP coop: as in single player
+	bool diffEnabled = g_pGameCVars->g_difficultyLevel < 4 || gEnv->bMultiplayer;
 	bool flagEnabled = (g_pGameCVars->g_enableAlternateIronSight) ? true : false;
 	bool noScope = !IsScope();
 	return (diffEnabled && flagEnabled && weaponSupport);

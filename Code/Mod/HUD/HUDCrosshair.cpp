@@ -14,7 +14,6 @@ History:
 
 #include "StdAfx.h"
 #include "CoopAI.h"
-#include "CXPCoopRules.h"	// CXP coop: single player rules in a co-op campaign
 #include "HUDCrosshair.h"
 #include "IWorldQuery.h"
 #include "GameCVars.h"
@@ -165,7 +164,7 @@ void CHUDCrosshair::Update(float fDeltaTime)
 	if(m_animCrossHair.GetVisible() && !g_pHUD->InSpectatorMode())
 	{
 		//also disables the damage indicator
-		if(/*g_pGameCVars->hud_crosshair>0 && m_iCrosshair > 0 &&*/ (g_pGameCVars->g_difficultyLevel<4 || CXP_UseMPRules()))	// CXP coop: no crosshair on Delta in a co-op campaign either
+		if(/*g_pGameCVars->hud_crosshair>0 && m_iCrosshair > 0 &&*/ (g_pGameCVars->g_difficultyLevel<4 || gEnv->bMultiplayer))
 		{
 			m_animCrossHair.GetFlashPlayer()->Advance(fDeltaTime);
 			m_animCrossHair.GetFlashPlayer()->Render();
@@ -273,7 +272,7 @@ void CHUDCrosshair::CrosshairHit()
 
 void CHUDCrosshair::SetCrosshair(int iCrosshair)
 {
-	if(g_pGameCVars->g_difficultyLevel>3 && !CXP_UseMPRules())	// CXP coop: as in single player
+	if(g_pGameCVars->g_difficultyLevel>3 && !gEnv->bMultiplayer)
 		iCrosshair = 0;
 
 	iCrosshair = MAX(0,iCrosshair);

@@ -1054,9 +1054,10 @@ void COffHand::UpdateGrabbedNPCWorldPos(IEntity *pEntity, struct SViewParams *vi
 		if(viewParams)
 		{
 			SPlayerStats *stats = static_cast<SPlayerStats*>(GetOwnerActor()->GetActorStats());
-			Quat wQuat = (viewParams->rotation*Quat::CreateRotationXYZ(stats->FPWeaponAnglesOffset * gf_PI/180.0f));
-			wQuat *= Quat::CreateSlerp(viewParams->currentShakeQuat,IDENTITY,0.5f);
-			wQuat.Normalize();
+			// CXP: свободный прицел - схваченный держится там же, где рука: берём угол, который
+			// CPlayer::PostUpdateView уже посчитал для оружия и руки (FPWeaponAngles, со свободным прицелом).
+			// Раньше здесь повторялась та же формула, но без свободного прицела.
+			Quat wQuat(Quat::CreateRotationXYZ(stats->FPWeaponAngles));
 
 			Vec3 itemAttachmentPos  = GetSlotHelperPos(0,"item_attachment",false);
 			itemAttachmentPos = stats->FPWeaponPos + wQuat * itemAttachmentPos;

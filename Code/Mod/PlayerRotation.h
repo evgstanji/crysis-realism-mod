@@ -26,7 +26,13 @@ private:
 	const int m_actions;
 
 	Ang3 m_deltaAngles;
+	Ang3 m_cxpFreeAim;	// CXP: свободный прицел - поворот оружия относительно камеры (см. ProcessCXPFreeAim)
+	Ang3 m_cxpFreeAimTarget;	// CXP: вес рук и ствола - куда показала мышь (относительно камеры); оружие догоняет
+	Ang3 m_cxpFreeAimVel;	// CXP: вес рук и ствола - скорость оружия
+	EntityId m_cxpFreeAimWeaponId;	// CXP: ствол, который был в руках (новый достаётся по центру)
+	Ang3 m_cxpFreeAimCamPending;	// CXP: поворот камеры, который ещё не дошёл до оружия (сглаживание рывков)
 	
+	void ProcessCXPFreeAim();
 	void GetStanceAngleLimits(float & minAngle,float & maxAngle);
 	ILINE float GetLocalPitch()
 	{

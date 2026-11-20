@@ -150,6 +150,35 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_fragmentsMaxCount", &g_fragmentsMaxCount, 0, 0, "CXP: max fragments spawned by one explosion (count is set in ammo XML <fragments>). 0 = no limit");
 	pConsole->Register("g_cxpVehicleDamageLog", &g_cxpVehicleDamageLog, 1, 0, "CXP: 1 = log which vehicle component took how much damage from every hit and explosion");
 	pConsole->Register("g_cxpCoopDifficulty", &g_cxpCoopDifficulty, 4, 0, "CXP coop: difficulty of a co-op level (1 easy .. 4 Delta = Config/diff_bauer.cfg with the CXP suit); applied when the level loads");
+	// CXP: щелчок пролетающей пули (20.11.2026)
+	pConsole->Register("g_cxpWhizRadius", &g_cxpWhizRadius, 25.0f, 0, "CXP: a supersonic bullet (faster than 343 m/s) passing within this distance of your head makes a crack, metres (4.7 = vanilla); subsonic bullets and grenade fragments stay at 4.7");
+	pConsole->Register("g_cxpWhizDebug", &g_cxpWhizDebug, 1, 0, "CXP: 1 = log every bullet that passed you: [CXP] whiz <ammo> <speed> m/s <distance> m [crack]");
+	pConsole->Register("cl_cxpFreeAim", &cl_cxpFreeAim, 1, 0, "CXP: free aim (single player) - the mouse first moves the weapon inside a dead zone, the camera turns when it reaches the edge; bullets fly where the weapon points");
+	// CXP: зона расширена вдвое (20.11.2026, было 5 и 3): с малым ходом камеры в зоне её нужно больше
+	// 20.11.2026: 10/6 -> 3/2 - больше 3 градусов неудобно: оружие справа, и трудно понять, куда смотрит ствол
+	pConsole->Register("cl_cxpFreeAimYaw", &cl_cxpFreeAimYaw, 3.0f, 0, "CXP: free aim dead zone left/right, degrees");
+	pConsole->Register("cl_cxpFreeAimPitch", &cl_cxpFreeAimPitch, 2.0f, 0, "CXP: free aim dead zone up/down, degrees");
+	pConsole->Register("cl_cxpFreeAimCenterSpeed", &cl_cxpFreeAimCenterSpeed, 8.0f, 0, "CXP: free aim - entering/leaving the sights, sniper scope and LAW: how fast the weapon is raised to the centre of the view (the camera stays), 1/s");
+	// CXP: малый ход камеры в зоне (20.11.2026): в центре зоны камера берёт эту долю движения мыши, к
+	// краю - всё большую, у края - всё. Инерция камеры за краем (cl_cxpFreeAimInertia) пользователю
+	// неудобна - убрана. Прицел (ZoomInertia 0.5, ZoomLead 4) - проверочные значения.
+	pConsole->Register("cl_cxpFreeAimZoneCamera", &cl_cxpFreeAimZoneCamera, 0.1f, 0, "CXP: free aim - share of the mouse movement the camera takes in the centre of the dead zone (0..0.99); it grows towards the edge, where the camera takes all of it");
+	// по умолчанию 0.15 - не то, что пишет Lua: по журналу видно, дошло ли значение из CXP_Loadout.lua
+	pConsole->Register("cl_cxpFreeAimWeaponInertia", &cl_cxpFreeAimWeaponInertia, 0.15f, 0, "CXP: free aim - weight of the arms and the weapon outside the sights: the weapon catches up with the mouse over about this many seconds, speeding up and slowing down smoothly (0 - at once); CXP_Loadout.lua sets it from the weapon weight");
+	// CXP: в прицеле прицел подтягивается под глаз (20.11.2026): глаз идёт за мышью, мушка догоняет
+	// CXP: сглаживание рывков (20.11.2026, «руки будто останавливаются на 0.001 с при медленном ведении»)
+	pConsole->Register("cl_cxpFreeAimSmooth", &cl_cxpFreeAimSmooth, 0.08f, 0, "CXP: free aim - smoothing of small jerks: the camera turn reaches the weapon over about this many seconds, so the weapon repeats small jerks of the camera together with it and lags only behind smooth turns (0 - off)");
+	pConsole->Register("cl_cxpFreeAimZoomInertia", &cl_cxpFreeAimZoomInertia, 0.1f, 0,"CXP: free aim in the sights - the eye follows the mouse, the sight comes back under the eye over about this many seconds (0 - off, the sight stays centred); CXP_Loadout.lua sets it from the weapon weight");
+	pConsole->Register("cl_cxpFreeAimZoomLag", &cl_cxpFreeAimZoomLag, 3.0f, 0, "CXP: free aim in the sights - how far the sight may lag behind the centre of the view, degrees without magnification");
+	// CXP: проверка A/B веса стволов (20.11.2026: «калаш ощущается намного легче SCAR и дробовика»)
+	pConsole->Register("cl_cxpWeightTest", &cl_cxpWeightTest, 3, 0, "CXP: A/B test of weapon weight, read by CXP_Loadout.lua - 1: the same free aim time (arms and sight) for every weapon in any suit mode, 2: the same old weapon sway for every weapon in any suit mode, 3: both, 0: by weapon weight as usual");
+	pConsole->Register("cl_cxpFreeAimDebug", &cl_cxpFreeAimDebug, 1, 0,"CXP: free aim - 1 = log mode changes with the current settings and how far the weapon went past the edge on every turn");
+	// CXP: флаг для CXP_Loadout.lua: переменные свободного прицела есть в этой DLL - писать их можно
+	// (DLL без них - Lua их не трогает, иначе журнал сыпал бы предупреждениями). В коопе Lua пишет их
+	// только для своего игрока: на хосте - из Player.Server:OnUpdate, на клиенте - из
+	// CXP_SuitLogic:UpdateClientModeVisuals; сервер их не рассылает (VF_NOT_NET_SYNCED ниже).
+	if (gEnv->pScriptSystem)
+		gEnv->pScriptSystem->SetGlobalValue("CXP_FREE_AIM", true);
 
 
 
@@ -590,6 +619,12 @@ void SCVars::InitCVars(IConsole *pConsole)
 		static const char* cxpOwnCVars[] = {
 			"cl_fov", "cl_bob", "cl_camera_noise", "r_Brightness", "r_Contrast",
 			"g_walkMultiplier", "g_weaponInertiaMultiplayer", "g_ironSightInertiaMultiplayer",
+			// free aim and the bullet crack (2026-11-20): this machine's own player and camera;
+			// CXP_Loadout writes the weapon times for the own player only
+			"cl_cxpFreeAim", "cl_cxpFreeAimYaw", "cl_cxpFreeAimPitch", "cl_cxpFreeAimCenterSpeed",
+			"cl_cxpFreeAimZoneCamera", "cl_cxpFreeAimWeaponInertia", "cl_cxpFreeAimSmooth",
+			"cl_cxpFreeAimZoomInertia", "cl_cxpFreeAimZoomLag", "cl_cxpFreeAimDebug", "cl_cxpWeightTest",
+			"g_cxpWhizRadius", "g_cxpWhizDebug",
 		};
 		for (int i = 0; i < (int)(sizeof(cxpOwnCVars) / sizeof(cxpOwnCVars[0])); ++i)
 			if (ICVar* pVar = pConsole->GetCVar(cxpOwnCVars[i]))

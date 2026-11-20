@@ -373,6 +373,13 @@ void CProjectile::Update(SEntityUpdateContext &ctx, int updateSlot)
 	ScaledEffect(m_pAmmoParams->pScaledEffect);
 
 	// update whiz
+	// CXP: звук пролёта пули. В ванили - только если пуля прошла не дальше 4.7 м от НОГ игрока, а
+	// звук ставился там, где пуля входит в эту сферу. Теперь расстояние меряется от камеры (там же
+	// слушатель звука), звук ставится в точку, где пуля ближе всего к голове, а сверхзвуковая пуля
+	// (быстрее 343 м/с) слышна до g_cxpWhizRadius м - это щелчок; дальность самого звукового события
+	// поднята в банке физики (Tools\fmod\rebuild_bullet_impacts.py --whiz-range).
+	// CXP coop: звук слышит только игрок этого компьютера - по своей камере. Дозвуковые пули
+	// (пистолет, дробь) и осколки гранат - как в ванили, 4.7 м.
 	if(m_pAmmoParams->pWhiz)
 	{
 		if (m_whizSoundId == INVALID_SOUNDID)
@@ -385,24 +392,22 @@ void CProjectile::Update(SEntityUpdateContext &ctx, int updateSlot)
 				if (Random()<=probability)
 				{
 					Lineseg line(m_last, pos);
-					Vec3 player = pActor->GetEntity()->GetWorldPos();
+					const Vec3 head = GetISystem()->GetViewCamera().GetPosition();
+					const float speed = (pos - m_last).GetLength() / max(ctx.fFrameTime, 0.001f);
+					const bool supersonic = speed > 343.0f && !IsFragment();
+					const float radius = supersonic ? max(4.7f, g_pGameCVars->g_cxpWhizRadius) : 4.7f;
 
 					float t;
-					float distanceSq=Distance::Point_LinesegSq(player, line, t);
+					float distanceSq=Distance::Point_LinesegSq(head, line, t);
 
-					if (distanceSq < 4.7f*4.7f && (t>=0.0f && t<=1.0f))
+					// пуля ближе всего к голове именно на этом отрезке кадра
+					if (distanceSq < radius*radius && t>0.0f && t<1.0f && distanceSq >= 0.65f*0.65f)
 					{
-						if (distanceSq >= 0.65*0.65)
-						{
-							Sphere s;
-							s.center = player;
-							s.radius = 4.7f;
-
-							Vec3 entry,exit;
-							int intersect=Intersect::Lineseg_Sphere(line, s, entry,exit);
-							if (intersect==0x1 || intersect==0x3) // one entry or one entry and one exit
-								WhizSound(true, entry, (pos-m_last).GetNormalized());
-						}
+						const Vec3 closest = line.start + (line.end - line.start) * t;
+						WhizSound(true, closest, (pos-m_last).GetNormalized());
+						if (g_pGameCVars->g_cxpWhizDebug)
+							CryLogAlways("[CXP] whiz %s %.0f m/s %.1f m%s", GetEntity()->GetClass()->GetName(),
+								speed, cry_sqrtf(distanceSq), supersonic ? " crack" : "");
 					}
 				}
 			}

@@ -188,6 +188,11 @@ CPlayer::CPlayer()
 	m_pVoiceListener = NULL;
 
 	m_lastRequestedVelocity.Set(0,0,0);
+	m_cxpFreeAim.Set(0,0,0);	// CXP: свободный прицел
+	m_cxpFreeAimTarget.Set(0,0,0);
+	m_cxpFreeAimVel.Set(0,0,0);
+	m_cxpFreeAimWeaponId = 0;
+	m_cxpFreeAimCamPending.Set(0,0,0);
 
 	m_openingParachute = false;
 
@@ -1777,7 +1782,27 @@ void CPlayer::PostUpdateView(SViewParams &viewParams)
 	Vec3 shakeVec(viewParams.currentShakeShift*0.85f);
 	m_stats.FPWeaponPos = viewParams.position + m_stats.FPWeaponPosOffset + shakeVec;;
 
-	Quat wQuat(viewParams.rotation*Quat::CreateRotationXYZ(m_stats.FPWeaponAnglesOffset * gf_PI/180.0f));
+	// CXP: свободный прицел. Окончательный угол модели оружия задаётся здесь (CPlayerView его не
+	// меняет): оружие повёрнуто относительно камеры на m_cxpFreeAim - влево/вправо, затем вверх/вниз.
+	// Оружие рисуется со своим углом обзора (r_DrawNearFoV, обычно 60), а мир - с cl_fov, который мод
+	// меняет по режимам костюма; поправка k ставит ствол на экране туда, куда летят пули (направление
+	// выстрела повёрнуто на m_cxpFreeAim в CPlayerMovementController).
+	Quat freeAimQuat(IDENTITY);
+	if (m_cxpFreeAim.x != 0.0f || m_cxpFreeAim.z != 0.0f)
+	{
+		float k = 1.0f;
+		void *pNearFov = gEnv->pRenderer ? gEnv->pRenderer->EF_Query(EFQ_DrawNearFov) : 0;
+		if (pNearFov)
+		{
+			const float nearFov = DEG2RAD(*(float *)pNearFov);
+			if (nearFov > 0.01f && viewParams.fov > 0.01f)
+				k = cry_tanf(nearFov * 0.5f) / cry_tanf(viewParams.fov * 0.5f);
+		}
+		freeAimQuat = Quat::CreateRotationZ(cry_atanf(cry_tanf(m_cxpFreeAim.z) * k))
+			* Quat::CreateRotationX(cry_atanf(cry_tanf(m_cxpFreeAim.x) * k));
+	}
+
+	Quat wQuat(viewParams.rotation*freeAimQuat*Quat::CreateRotationXYZ(m_stats.FPWeaponAnglesOffset * gf_PI/180.0f));
 	wQuat *= Quat::CreateSlerp(viewParams.currentShakeQuat,IDENTITY,0.5f);
 	wQuat.Normalize();
 
@@ -3304,6 +3329,10 @@ void CPlayer::Revive( bool fromInit )
 	m_FPWeaponOffset.Set(0,0,0);
 	m_FPWeaponAngleOffset.Set(0,0,0);
 	m_FPWeaponLastDirVec.Set(0,0,0);
+	m_cxpFreeAim.Set(0,0,0);	// CXP: свободный прицел - после оживления оружие по центру
+	m_cxpFreeAimTarget.Set(0,0,0);
+	m_cxpFreeAimVel.Set(0,0,0);
+	m_cxpFreeAimCamPending.Set(0,0,0);
 
 	m_feetWpos[0] = ZERO;
 	m_feetWpos[1] = ZERO;

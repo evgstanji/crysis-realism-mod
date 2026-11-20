@@ -615,6 +615,7 @@ public:
 	const Quat& GetBaseQuat() { return m_baseQuat; }
 	const Quat& GetViewQuat() { return m_viewQuat; }
 	const Quat& GetViewQuatFinal() { return m_viewQuatFinal; }
+	const Ang3& GetCXPFreeAim() const { return m_cxpFreeAim; }	// CXP: свободный прицел
 	virtual void ResetAnimations();
 	float GetMassFactor() const;
 	bool	IsFiringProne() const;
@@ -784,6 +785,17 @@ protected:
 	Vec3		m_FPWeaponLastDirVec;
 	Vec3		m_FPWeaponOffset;
 	Ang3		m_FPWeaponAngleOffset;
+	// CXP: свободный прицел - поворот оружия относительно камеры, радианы (x - вверх/вниз, z - влево/вправо);
+	// считает CPlayerRotation, рисует CPlayer::PostUpdateView, стреляет CPlayerMovementController
+	Ang3		m_cxpFreeAim;
+	// CXP: вес рук и ствола - куда показала мышь (относительно камеры, радианы) и скорость оружия, радианы/с;
+	// оружие (m_cxpFreeAim) догоняет это место
+	Ang3		m_cxpFreeAimTarget;
+	Ang3		m_cxpFreeAimVel;
+	// CXP: свободный прицел - ствол, который был в руках: новый ствол достаётся по центру взгляда
+	EntityId	m_cxpFreeAimWeaponId;
+	// CXP: сглаживание рывков - поворот камеры, который ещё не дошёл до оружия, радианы
+	Ang3		m_cxpFreeAimCamPending;
 
 	// updated by PlayerMovement for tracking time based acceleration
 	Vec3		m_velocity;

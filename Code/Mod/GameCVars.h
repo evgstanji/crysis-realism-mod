@@ -97,6 +97,23 @@ struct SCVars
 	int   g_cxpVehicleDamageLog;
 	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
 	int   g_cxpCoopDifficulty;
+	// CXP: звук пролёта пули - в каком радиусе от головы слышна сверхзвуковая пуля, м (ваниль 4.7),
+	// и журнал пролётов
+	float g_cxpWhizRadius;
+	int   g_cxpWhizDebug;
+	// CXP: свободный прицел (проба, одиночная игра) - мышь сначала двигает оружие внутри "мёртвой
+	// зоны", камера поворачивается на излишек; пули летят туда, куда смотрит ствол
+	int   cl_cxpFreeAim;
+	float cl_cxpFreeAimYaw;						// зона влево/вправо, градусы
+	float cl_cxpFreeAimPitch;					// зона вверх/вниз, градусы
+	float cl_cxpFreeAimCenterSpeed;		// вход в прицел и выход, снайперский прицел и LAW: как быстро оружие встаёт к центру, 1/с
+	float cl_cxpFreeAimZoneCamera;		// доля движения мыши, которую камера берёт в центре зоны (0..0.99); к краю растёт до всей
+	float cl_cxpFreeAimWeaponInertia;	// вес рук и ствола без прицела: за сколько секунд оружие догоняет мышь (0 - сразу); CXP_Loadout.lua ставит по весу ствола
+	float cl_cxpFreeAimSmooth;				// сглаживание рывков: мелкие рывки камеры оружие повторяет вместе с ней, секунды (0 - выкл.)
+	float cl_cxpFreeAimZoomInertia;		// в прицеле: за сколько секунд мушка подтягивается под глаз (0 - всегда по центру); CXP_Loadout.lua ставит по весу ствола
+	float cl_cxpFreeAimZoomLag;				// в прицеле: насколько мушка может отстать от центра взгляда, градусы без увеличения
+	int   cl_cxpFreeAimDebug;				// 1 = журнал: смена режима с настройками и насколько оружие уходило за край на каждом повороте
+	int   cl_cxpWeightTest;					// проверка A/B веса стволов (читает CXP_Loadout.lua): 1 - одно время рук и мушки, 2 - одна раскачка, 3 - всё, 0 - по весу
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;

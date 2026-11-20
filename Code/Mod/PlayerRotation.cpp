@@ -7,6 +7,10 @@
 #include "GameUtils.h"
 #include "GameCVars.h"
 #include "Item.h"
+#include "Weapon.h"
+#include "IronSight.h"
+#include "CXPCoopRules.h"
+#include "CoopAgent.h"
 
 #define ENABLE_NAN_CHECK
 
@@ -55,11 +59,384 @@ CPlayerRotation::CPlayerRotation( const CPlayer& player, const SActorFrameMoveme
 {
 	m_deltaAngles = movement.deltaAngles;
 	CHECKQNAN_FLT(m_deltaAngles);
+	m_cxpFreeAim = player.m_cxpFreeAim;
+	m_cxpFreeAimTarget = player.m_cxpFreeAimTarget;
+	m_cxpFreeAimVel = player.m_cxpFreeAimVel;
+	m_cxpFreeAimWeaponId = player.m_cxpFreeAimWeaponId;
+	m_cxpFreeAimCamPending = player.m_cxpFreeAimCamPending;
+}
+
+//------------------------------------------------------------------------
+// CXP: свободный прицел (проба, одиночная игра, cl_cxpFreeAim). Без прицела мышь показывает, куда
+// вести оружие (m_cxpFreeAimTarget). Внутри "мёртвой зоны" (cl_cxpFreeAimYaw / cl_cxpFreeAimPitch,
+// градусы) камера берёт малую долю движения мыши (cl_cxpFreeAimZoneCamera) и всё большую к краю, у
+// самого края - всё движение; обратно к центру - снова малую долю. Камера движется только вместе с
+// мышью: без инерции и без доезда (инерция камеры за краем пользователю неудобна - убрана).
+// Само оружие (m_cxpFreeAim) догоняет мышь с весом рук и ствола (cl_cxpFreeAimWeaponInertia,
+// секунды; CXP_Loadout.lua ставит по весу ствола): плавный разгон и торможение без перелёта, за зону
+// не уходит. Оружие рисуется с этим поворотом (CPlayer::PostUpdateView), и пули летят туда же
+// (CPlayerMovementController).
+// В прицеле (мушка, коллиматор, штурмовой прицел) прицел подтягивается под глаз, а не глаз к прицелу:
+// камера идёт за мышью один к одному (обычная чувствительность прицела), а мушка при повороте
+// отстаёт и догоняет центр примерно за cl_cxpFreeAimZoomInertia секунд (CXP_Loadout.lua ставит это
+// время по весу ствола), отставая не дальше cl_cxpFreeAimZoomLag градусов. При входе в прицел и
+// выходе, в снайперском прицеле и у LAW (их рамка нарисована поверх экрана) оружие плавно
+// поднимается к центру взгляда (cl_cxpFreeAimCenterSpeed), камера при этом не поворачивается.
+// Отдача и принудительный взгляд (кат-сцены) - по-прежнему камере: они добавляются к повороту позже.
+namespace
+{
+	// Насколько оружие ещё отстаёт после кадра. lag - насколько оно отстаёт до кадра (вместе с
+	// поворотом камеры за этот кадр). Оружие догоняет со скоростью (e / inertia) / (1 - e / band):
+	// вдали от стенки band - как e / inertia, у стенки всё быстрее, так что дальше стенки оружие не
+	// отстаёт, и упора нет. Считается сразу для конца кадра (квадратное уравнение) - не разносит ни
+	// при каком времени кадра.
+	float CXP_FreeAimExcess(float lag, float band, float inertia, float frameTime)
+	{
+		if (lag <= 0.0f || band <= 0.0f || inertia <= 0.0f)
+			return 0.0f;	// без инерции оружие сразу на месте
+		const float k = frameTime / inertia;
+		const float p = lag + band * (1.0f + k);
+		const float d = max(0.0f, p * p - 4.0f * lag * band);
+		return 2.0f * lag * band / (p + cry_sqrtf(d));
+	}
+
+	// Оружие плавно поднимается к центру взгляда: за кадр проходит долю k оставшегося пути.
+	// Камера при этом не поворачивается - прицел идёт под глаз, а не глаз к прицелу.
+	void CXP_FreeAimCenterAxis(float &offset, float k)
+	{
+		offset -= offset * k;
+	}
+
+	// Сглаживание рывков (cl_cxpFreeAimSmooth, секунды), одна ось: поворот камеры доходит до оружия не
+	// сразу, а плавно. Мелкие рывки мыши при медленном ведении оружие повторяет вместе с камерой, как
+	// приклеенное, и на экране не дёргается; отставать от поворота (вес) оно начинает только при плавном
+	// повороте - при ровном повороте отставание то же, что без сглаживания. Возвращает, какую часть
+	// поворота камеры отдать оружию в этом кадре; остаток копится в pending и доходит позже - ничего не
+	// теряется.
+	float CXP_FreeAimSmoothCamera(float &pending, float delta, float smooth, float frameTime)
+	{
+		pending += delta;
+		if (smooth <= 0.0f)
+		{
+			const float all = pending;
+			pending = 0.0f;
+			return all;
+		}
+		const float part = pending * (1.0f - expf(-max(0.0f, frameTime) / smooth));
+		pending -= part;
+		return part;
+	}
+
+	// В прицеле, одна ось. Камера (глаз) уже повернулась на delta вместе с мышью; оружие в мире
+	// осталось на месте, то есть относительно глаза отстало (поворот камеры доходит до оружия
+	// сглаженно, см. CXP_FreeAimSmoothCamera). Дальше оно подтягивается под глаз: догоняет примерно за
+	// inertia секунд и отстаёт не дальше band.
+	void CXP_FreeAimZoomAxis(float &offset, float &pending, float delta, float band, float inertia,
+		float smooth, float frameTime)
+	{
+		const float behind = offset - CXP_FreeAimSmoothCamera(pending, delta, smooth, frameTime);
+		const float lag = CXP_FreeAimExcess(fabsf(behind), band, inertia, frameTime);
+		offset = (behind > 0.0f) ? lag : -lag;
+	}
+
+	// Вес рук и ствола, одна ось. lag - насколько мышь впереди оружия, vel - скорость оружия.
+	// Оружие догоняет мышь с плавным разгоном и торможением и без перелёта: критически затухающая
+	// пружина, time - примерное время догона (чем тяжелее ствол, тем больше). Устойчивая схема SmoothCD
+	// (Game Programming Gems 4) - не разносит ни при каком времени кадра. Возвращает, на сколько
+	// повернулось оружие за кадр.
+	float CXP_FreeAimWeight(float lag, float &vel, float time, float frameTime)
+	{
+		if (time <= 0.0f)
+		{
+			vel = 0.0f;
+			return lag;	// без веса оружие сразу там, куда показала мышь
+		}
+		if (frameTime <= 0.0f)
+			return 0.0f;
+		const float omega = 2.0f / time;
+		const float x = omega * frameTime;
+		const float e = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+		const float change = -lag;	// где оружие относительно того места, куда показала мышь
+		const float temp = (vel + omega * change) * frameTime;
+		vel = (vel - omega * temp) * e;
+		return (change + temp) * e - change;
+	}
+
+	// Мягкая зона люфта, одна ось. target - куда показала мышь относительно камеры, delta - движение
+	// мыши за кадр; на выходе delta - на сколько повернуть камеру.
+	// К краю: камера берёт долю движения мыши share + (1 - share) * u^2, где u = target / zone - в центре
+	// зоны малую долю share, у края почти всё. Мышь подходит к краю, но не переходит его, и камера
+	// разгоняется плавно, без рывка. Это уравнение du/dмыши = (1 - share)(1 - u^2), его точное решение -
+	// u = tanh(atanh(u) + (1 - share) * мышь / zone): не зависит ни от частоты кадров, ни от скорости мыши.
+	// К центру: камера берёт постоянную малую долю share, и оружие свободно идёт обратно через зону
+	// (иначе после поворота оно «прилипало» бы к краю).
+	void CXP_FreeAimSoftZone(float &target, float &delta, float zone, float share)
+	{
+		const float start = target;
+		if (zone <= 0.0f)
+		{
+			target = 0.0f;	// зоны нет - камера берёт всё
+			delta -= (target - start);
+			return;
+		}
+		const float free = 1.0f - clamp(share, 0.0f, 0.99f);	// доля, которая в центре зоны идёт в оружие
+		const float edge = 0.999999f;
+		float u = clamp(target / zone, -edge, edge);
+		float m = delta / zone;	// движение мыши в долях зоны
+		if (u * m < 0.0f)
+		{
+			// к центру - постоянная доля, пока не дошли до центра; остаток движения - дальше от центра
+			const float du = free * m;
+			if (fabsf(du) <= fabsf(u))
+			{
+				u += du;
+				m = 0.0f;
+			}
+			else
+			{
+				m += u / free;
+				u = 0.0f;
+			}
+		}
+		if (m != 0.0f)
+		{
+			const float a = 0.5f * logf((1.0f + u) / (1.0f - u));	// atanh(u)
+			u = clamp(tanhf(a + free * m), -edge, edge);
+		}
+		target = u * zone;
+		delta -= (target - start);	// всё, что не ушло в оружие, - камере
+	}
+
+	// Без прицела, одна ось. target - куда показала мышь, offset - куда смотрит оружие (оба
+	// относительно камеры), vel - скорость оружия, delta - движение мыши за кадр; на выходе delta -
+	// на сколько повернуть камеру.
+	// Зону и камеру ведёт мышь (CXP_FreeAimSoftZone): камера идёт малой долей в центре зоны и всё
+	// большей к краю. Само оружие догоняет target с весом рук и ствола, поэтому тяжесть чувствуется в
+	// руках, а поворот камеры не запаздывает.
+	void CXP_FreeAimHipAxis(float &target, float &offset, float &vel, float &pending, float &delta, float zone,
+		float share, float handsTime, float smooth, float frameTime)
+	{
+		CXP_FreeAimSoftZone(target, delta, zone, share);
+		// камера повернулась - оружие относительно неё сдвинулось назад (сглаженно: мелкие рывки камеры
+		// оружие повторяет вместе с ней)
+		offset -= CXP_FreeAimSmoothCamera(pending, delta, smooth, frameTime);
+		offset += CXP_FreeAimWeight(target - offset, vel, handsTime, frameTime);
+		// оружие не уходит за зону: при быстром повороте отстающее оружие тянется камерой за её край
+		offset = clamp(offset, -zone, zone);
+	}
+
+	// Журнал для проверки (cl_cxpFreeAimDebug 1): смена режима с текущими настройками; время по весу
+	// ствола (его пишет CXP_Loadout.lua) при каждой смене ствола или времени - с режимом костюма; итог
+	// каждого движения: без прицела - насколько оружие отставало от мыши (вес рук), в прицеле -
+	// насколько мушка забегала вперёд камеры. Вызывается только для своего игрока (в коопе - игрока этого
+	// компьютера), поэтому хватает статических переменных.
+	// mode: 0 - выключен, 1 - без прицела, 2 - в прицеле, 3 - к центру (вход в прицел и выход, оптика).
+	void CXP_FreeAimDebugLog(int mode, const char *weapon, const char *suit, float handsTime, float zoomTime,
+		const Ang3 &offset, const Ang3 &target, float zoneYaw, float zonePitch, float inertia, float band)
+	{
+		static int s_mode = -1;
+		static float s_maxYaw = 0.0f;
+		static float s_maxPitch = 0.0f;
+		static float s_handsTime = -1.0f;
+		static float s_zoomTime = -1.0f;
+		static string s_weapon;
+
+		if (mode != 0 && (handsTime != s_handsTime || zoomTime != s_zoomTime || s_weapon != weapon))
+		{
+			s_handsTime = handsTime;
+			s_zoomTime = zoomTime;
+			s_weapon = weapon;
+			CryLogAlways("[CXP] free aim: %s, suit %s - hands %.2f s, sights %.2f s", weapon, suit, handsTime, zoomTime);
+		}
+
+		if (mode != s_mode)
+		{
+			s_mode = mode;
+			s_maxYaw = s_maxPitch = 0.0f;
+			if (mode == 1)
+				CryLogAlways("[CXP] free aim: hip (%s), dead zone %.1f/%.1f deg, camera in the zone %.2f",
+					weapon, RAD2DEG(zoneYaw), RAD2DEG(zonePitch), inertia);
+			else if (mode == 2)
+				CryLogAlways("[CXP] free aim: sights (%s), sight comes back under the eye in %.2f s, lags up to %.1f deg",
+					weapon, inertia, RAD2DEG(band));
+			else if (mode == 3)
+				CryLogAlways("[CXP] free aim: raising the weapon to the eye (%s)", weapon);
+			else
+				CryLogAlways("[CXP] free aim: off");
+			return;
+		}
+		if (mode != 1 && mode != 2)
+			return;
+
+		// без прицела - насколько оружие отстаёт от мыши; в прицеле - насколько мушка отстаёт от центра взгляда
+		const float yaw = (mode == 1) ? fabsf(target.z - offset.z) : fabsf(offset.z);
+		const float pitch = (mode == 1) ? fabsf(target.x - offset.x) : fabsf(offset.x);
+		s_maxYaw = max(s_maxYaw, yaw);
+		s_maxPitch = max(s_maxPitch, pitch);
+
+		// оружие почти догнало мышь (в прицеле - мушка почти под глазом): итог движения
+		const float peak = max(s_maxYaw, s_maxPitch);
+		if (peak > DEG2RAD(0.2f) && max(yaw, pitch) < peak * 0.1f)
+		{
+			if (mode == 2)
+				CryLogAlways("[CXP] free aim: sight lagged behind the eye by up to %.1f deg left/right, %.1f deg up/down",
+					RAD2DEG(s_maxYaw), RAD2DEG(s_maxPitch));
+			else
+				CryLogAlways("[CXP] free aim: weapon lagged behind the mouse by up to %.1f deg left/right, %.1f deg up/down",
+					RAD2DEG(s_maxYaw), RAD2DEG(s_maxPitch));
+			s_maxYaw = s_maxPitch = 0.0f;
+		}
+	}
+}
+
+void CPlayerRotation::ProcessCXPFreeAim()
+{
+	// CXP coop: в одиночной игре и в кооп-кампании (не в настоящем мультиплеере) - только у игрока ЭТОГО
+	// компьютера (IsClient: у чужих игроков и солдат ИИ на хосте его нет) и не у бота-напарника
+	// (CoopAgent: его взгляд ведёт программа, свободный прицел сбил бы ему стрельбу).
+	bool active = g_pGameCVars->cl_cxpFreeAim != 0 && !CXP_UseMPSuitRules() && !CoopAgent::IsCompanion()
+		&& m_player.IsClient() && !m_player.IsThirdPerson();
+	bool center = false;
+	bool zoomed = false;
+	bool zooming = false;
+	const char *weaponName = "";
+	if (active)
+	{
+		// кат-сцена, техника или станковое оружие, смерть, невесомость, падение - оружие по центру
+		if (m_player.m_stats.forceLookVector.len2() > 0.001f || m_player.m_linkStats.linkID || m_stats.mountedWeaponID
+			|| m_player.GetHealth() <= 0 || (m_stats.inAir && m_stats.inZeroG) || m_stats.inFreefall.Value() != 0)
+			active = false;
+		else
+		{
+			IItem *pItem = m_player.GetCurrentItem();
+			IWeapon *pWeapon = pItem ? pItem->GetIWeapon() : 0;
+			if (pItem)
+				weaponName = pItem->GetEntity()->GetClass()->GetName();
+
+			// в руках другой ствол - он достаётся по центру взгляда, а не туда, куда смотрел прежний;
+			// камера не двигается, сброс прячется за анимацией доставания
+			const EntityId weaponId = pItem ? pItem->GetEntityId() : 0;
+			if (weaponId != m_cxpFreeAimWeaponId)
+			{
+				m_cxpFreeAimWeaponId = weaponId;
+				m_cxpFreeAim.Set(0,0,0);
+				m_cxpFreeAimTarget.Set(0,0,0);
+				m_cxpFreeAimVel.Set(0,0,0);
+				m_cxpFreeAimCamPending.Set(0,0,0);
+				if (g_pGameCVars->cl_cxpFreeAimDebug)
+					CryLogAlways("[CXP] free aim: new weapon in hand (%s) - pointing at the centre", weaponName);
+			}
+
+			if (!pWeapon)
+				active = false;
+			else if (pWeapon->IsZooming())
+			{
+				center = true;	// вход в прицел и выход из него
+				zooming = true;
+			}
+			else if (pWeapon->IsZoomed())
+			{
+				// снайперский прицел и LAW: рамка нарисована поверх экрана и не двигается - мушка по центру.
+				// Другие режимы прицела - только CIronSight (WeaponSystem.cpp), CScope - его наследник.
+				CWeapon *pCWeapon = static_cast<CWeapon *>(pWeapon);
+				CIronSight *pZoom = static_cast<CIronSight *>(pCWeapon->GetZoomMode(pCWeapon->GetCurrentZoomMode()));
+				if (!pZoom || pZoom->IsScope() || g_pGameCVars->cl_cxpFreeAimZoomInertia <= 0.0f)
+					center = true;
+				else
+					zoomed = true;
+			}
+		}
+	}
+
+	int mode = 0;	// для журнала: 0 - выключен, 1 - без прицела, 2 - в прицеле, 3 - к центру
+	float zoneYaw = 0.0f, zonePitch = 0.0f, lead = 0.0f, inertia = 0.0f;
+	const float handsTime = max(0.0f, g_pGameCVars->cl_cxpFreeAimWeaponInertia);
+	const float smooth = max(0.0f, g_pGameCVars->cl_cxpFreeAimSmooth);
+	if (!active)
+		m_cxpFreeAim.Set(0,0,0);
+	else
+	{
+		// в прицеле мушка отстаёт от центра взгляда не дальше lead; с увеличением угол меньше, на экране -
+		// столько же
+		if (zoomed)
+		{
+			lead = DEG2RAD(max(0.0f, g_pGameCVars->cl_cxpFreeAimZoomLag)) * m_params.viewFoVScale;
+			// только что вошли в прицел, а оружие ещё не поднялось под глаз - сначала поднять
+			if (fabsf(m_cxpFreeAim.z) > lead || fabsf(m_cxpFreeAim.x) > lead)
+				center = true;
+		}
+
+		if (center)
+		{
+			// оружие поднимается к центру взгляда, камера идёт за мышью как обычно
+			mode = 3;
+			const float k = min(1.0f, g_pGameCVars->cl_cxpFreeAimCenterSpeed * m_frameTime);
+			CXP_FreeAimCenterAxis(m_cxpFreeAim.z, k);
+			CXP_FreeAimCenterAxis(m_cxpFreeAim.x, k);
+		}
+		else if (zoomed)
+		{
+			// в прицеле глаз идёт за мышью один к одному, мушка подтягивается под глаз с весом ствола
+			mode = 2;
+			inertia = g_pGameCVars->cl_cxpFreeAimZoomInertia;
+			CXP_FreeAimZoomAxis(m_cxpFreeAim.z, m_cxpFreeAimCamPending.z, m_deltaAngles.z, lead, inertia, smooth, m_frameTime);
+			CXP_FreeAimZoomAxis(m_cxpFreeAim.x, m_cxpFreeAimCamPending.x, m_deltaAngles.x, lead, inertia, smooth, m_frameTime);
+		}
+		else
+		{
+			// без прицела: зону и камеру ведёт мышь, оружие догоняет мышь с весом рук и ствола
+			mode = 1;
+			zoneYaw = DEG2RAD(max(0.0f, g_pGameCVars->cl_cxpFreeAimYaw));
+			zonePitch = DEG2RAD(max(0.0f, g_pGameCVars->cl_cxpFreeAimPitch));
+			const float share = clamp(g_pGameCVars->cl_cxpFreeAimZoneCamera, 0.0f, 0.99f);	// ход камеры в центре зоны
+			inertia = share;	// для журнала
+			CXP_FreeAimHipAxis(m_cxpFreeAimTarget.z, m_cxpFreeAim.z, m_cxpFreeAimVel.z, m_cxpFreeAimCamPending.z,
+				m_deltaAngles.z, zoneYaw, share, handsTime, smooth, m_frameTime);
+			CXP_FreeAimHipAxis(m_cxpFreeAimTarget.x, m_cxpFreeAim.x, m_cxpFreeAimVel.x, m_cxpFreeAimCamPending.x,
+				m_deltaAngles.x, zonePitch, share, handsTime, smooth, m_frameTime);
+		}
+		m_cxpFreeAim.y = 0.0f;
+	}
+
+	// вне режима без прицела мышь и оружие совпадают: веса нет (в прицеле вес - в инерции камеры за
+	// мушкой, у оптики с рамкой его нет), при возврате без прицела оружие начнёт с того места, где оно есть
+	if (mode != 1)
+	{
+		m_cxpFreeAimTarget = m_cxpFreeAim;
+		m_cxpFreeAimVel.Set(0,0,0);
+	}
+	// сглаживание рывков копит поворот камеры только без прицела и в прицеле; при подъёме оружия к
+	// глазу и без свободного прицела оружие и так идёт вместе с камерой
+	if (mode != 1 && mode != 2)
+		m_cxpFreeAimCamPending.Set(0,0,0);
+	m_cxpFreeAimTarget.y = 0.0f;
+	m_cxpFreeAimCamPending.y = 0.0f;
+
+	// только свой игрок: CPlayerRotation считается и для всех солдат ИИ
+	if (g_pGameCVars->cl_cxpFreeAimDebug && m_player.IsClient())
+	{
+		const char *suit = "-";
+		if (CNanoSuit *pSuit = m_player.GetNanoSuit())
+		{
+			switch (pSuit->GetMode())
+			{
+			case NANOMODE_SPEED:		suit = "speed"; break;
+			case NANOMODE_STRENGTH:	suit = "strength"; break;
+			case NANOMODE_CLOAK:		suit = "cloak"; break;
+			case NANOMODE_DEFENSE:	suit = "armor"; break;
+			default: break;
+			}
+		}
+		CXP_FreeAimDebugLog(mode, weaponName, suit, handsTime, g_pGameCVars->cl_cxpFreeAimZoomInertia,
+			m_cxpFreeAim, m_cxpFreeAimTarget, zoneYaw, zonePitch, inertia, lead);
+	}
 }
 
 void CPlayerRotation::Process()
 {
 	//FUNCTION_PROFILER(GetISystem(), PROFILE_GAME);
+
+	ProcessCXPFreeAim();
 
 	//
 	float forceLookLen2(m_player.m_stats.forceLookVector.len2());
@@ -118,6 +495,11 @@ void CPlayerRotation::Process()
 
 void CPlayerRotation::Commit( CPlayer& player )
 {
+	player.m_cxpFreeAim = m_cxpFreeAim;	// CXP: свободный прицел
+	player.m_cxpFreeAimTarget = m_cxpFreeAimTarget;
+	player.m_cxpFreeAimVel = m_cxpFreeAimVel;
+	player.m_cxpFreeAimWeaponId = m_cxpFreeAimWeaponId;
+	player.m_cxpFreeAimCamPending = m_cxpFreeAimCamPending;
 	player.m_baseQuat = m_baseQuat.GetNormalized();
 	player.m_viewQuat = m_viewQuat.GetNormalized();
 

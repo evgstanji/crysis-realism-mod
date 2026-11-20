@@ -1379,6 +1379,19 @@ void CPlayerMovementController::UpdateMovementState( SMovementState& state )
 		state.animationEyeDirection = state.eyeDirection;
 		state.weaponPosition = state.eyePosition;
 		state.fireDirection = state.aimDirection = state.eyeDirection;
+
+		// CXP: свободный прицел - ствол, а значит и пули, смотрит с поворотом оружия относительно
+		// камеры (CPlayerRotation::ProcessCXPFreeAim); тот же поворот у модели оружия (CPlayerView)
+		if (m_pPlayer->IsClient())
+		{
+			const Ang3 &freeAim = m_pPlayer->GetCXPFreeAim();
+			if (freeAim.x != 0.0f || freeAim.z != 0.0f)
+			{
+				Quat aimQuat = m_pPlayer->GetViewQuatFinal() * Quat::CreateRotationZ(freeAim.z) * Quat::CreateRotationX(freeAim.x);
+				state.fireDirection = state.aimDirection = aimQuat.GetColumn1();
+			}
+		}
+
 		state.fireTarget = m_fireTarget;
 	}
 	else

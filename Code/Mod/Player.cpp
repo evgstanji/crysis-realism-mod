@@ -4270,11 +4270,15 @@ bool CPlayer::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile
 	if (aspect == ASPECT_HEALTH)
 	{
 		ser.Value("health", m_health, 'hlth');
-		// Crysis Coop: the server gives every player the single player's
-		// health (200 on Normal); its maximum is not sent: more health than
-		// this side's maximum is the new maximum
-		if (ser.IsReading() && m_health > m_maxHealth && CoopAI::IsCoopSession())
-			m_maxHealth = (int)m_health;
+		// CXPCoop: the maximum is sent too - the server owns it (CXP's 200).
+		// Crysis Coop only raised this side's maximum to a bigger health, so a
+		// maximum once raised (a revive gave 500) never came down again and the
+		// HUD showed the wrong share. Both sides run the same DLL, so the extra
+		// value keeps the stream in step.
+		float maxHealth = (float)m_maxHealth;
+		ser.Value("maxHealth", maxHealth, 'hlth');
+		if (ser.IsReading() && maxHealth > 0.5f)
+			m_maxHealth = (int)(maxHealth + 0.5f);
 		bool isFrozen = m_stats.isFrozen;
 		ser.Value("frozen", isFrozen, 'bool');
 		ser.Value("frozenAmount", m_frozenAmount, 'frzn');
@@ -6757,6 +6761,14 @@ IMPLEMENT_RMI(CPlayer, SvRequestJump)
 			if (CPlayerMovementController *pPMC=static_cast<CPlayerMovementController *>(GetMovementController()))
 				pPMC->StrengthJump(true);
 		}
+
+		// CXPCoop: CXP's strength jump needs the key held (m_bWantStrengthJump,
+		// set by the input on the player's own machine only). The server's copy
+		// of a joined player takes it from his request: without it the server
+		// made a normal jump and spent no energy, and its energy (the server
+		// owns it) put back what his machine had spent. Cleared after the jump
+		// (CPlayerMovement::ProcessOnGroundOrJumping).
+		m_bWantStrengthJump = params.strengthJump;
 
 		CMovementRequest request;
 		request.SetJump();

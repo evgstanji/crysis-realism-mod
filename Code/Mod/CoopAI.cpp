@@ -5017,6 +5017,18 @@ namespace
 			|| !stricmp(type, "Entity:Material") || !stricmp(type, "Entity:MaterialParam");
 	}
 
+	// CXPCoop: the HUD's break / boot / reboot sequences (HUD:HUDControl
+	// BreakSeq, BootSeq, RebootSeq) are one-off events of a player's own HUD
+	// (Nomad hits the water, leaves the cave in "Awakening"...), not a state a
+	// joining player must get. Replayed to him after his own revive, a break
+	// left his HUD broken (red, the suit menu locked) until his first death:
+	// nothing but a revive clears it on his machine.
+	bool IsHudSequencePort(const char* type, const char* port)
+	{
+		return type && port && !stricmp(type, "HUD:HUDControl")
+			&& (!stricmp(port, "BreakSeq") || !stricmp(port, "BootSeq") || !stricmp(port, "RebootSeq"));
+	}
+
 	// CXPCoop: the engine plays a player's own screen effects (suit mode
 	// switch, being hit, drowning, death, explosion flashes...) with the
 	// material effect graphs of Libs/MaterialEffects/FlowGraphs. Every machine
@@ -5351,8 +5363,11 @@ namespace
 					msg.entity = p.pGraph->GetGraphEntity(1);
 				SFlowNodeConfig cfg;
 				p.pGraph->GetNodeConfiguration(p.node, cfg);
+				const char* portName = "";
 				for (int n = 0; cfg.pInputPorts && cfg.pInputPorts[n].name; ++n)
 				{
+					if (n == (int)p.port)
+						portName = cfg.pInputPorts[n].name;
 					string v;
 					if (const TFlowInputData* pData = p.pGraph->GetInputValue(p.node, n))
 						pData->GetValueWithConversion(v);
@@ -5369,7 +5384,10 @@ namespace
 				}
 				pRules->CoopSendFlow(msg.type.c_str(), msg.key, msg.node, msg.port, msg.entity, msg.values.c_str(), 0);
 				CoopAI::Trace("FLOW> %s node=%u port=%u entity=%u values=%s", msg.type.c_str(), msg.node, msg.port, msg.entity, msg.values.c_str());
-				if (IsReplayedType(msg.type.c_str()) && s_flowHistory.size() < 3000)
+				const bool hudSequence = IsHudSequencePort(msg.type.c_str(), portName);
+				if (hudSequence)
+					CryLogAlways("[CoopFlow] %s %s mirrored to the clients (not kept for players who join later)", msg.type.c_str(), portName);
+				if (IsReplayedType(msg.type.c_str()) && !hudSequence && s_flowHistory.size() < 3000)
 					s_flowHistory.push_back(msg);
 			}
 		}
@@ -9449,6 +9467,9 @@ void CoopAI::OnFlowMirror(const char* type, uint32 key, uint32 node, uint32 port
 	int count = 0;
 	while (cfg.pInputPorts && cfg.pInputPorts[count].name)
 		++count;
+	// CXPCoop: what the host's level does to this HUD (show, hide, break, boot...)
+	if (!stricmp(type, "HUD:HUDControl") && (int)port < count)
+		CryLogAlways("[CoopFlow] the host's level: HUD:HUDControl %s", cfg.pInputPorts[port].name);
 	std::vector<TFlowInputData> inputs;
 	inputs.resize(count);
 	string all(values ? values : "");

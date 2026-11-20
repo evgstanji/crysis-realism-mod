@@ -3734,6 +3734,9 @@ void CHUD::OnActionEvent(const SActionEvent& event)
 void CHUD::BreakHUD(int state)
 {
 	CoopAI::TraceHUD("break", "%d", state);
+	// CXPCoop: a broken HUD is red and locks the suit menu - log every change
+	if (m_iBreakHUD != state)
+		CryLogAlways("[CXP] HUD %s (break state %d -> %d)", state ? "broken" : "working again", m_iBreakHUD, state);
 	m_iBreakHUD = state;
 	m_pHUDCrosshair->Break(state?true:false);
 

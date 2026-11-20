@@ -130,6 +130,7 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 , wallSpread(8.0f)
 , wallCaps(0.1f)
 , wallBounceHeight(1.0f)
+, visibleShare(0.1f)
 {
 	CItemParamReader reader(fragments);
 	reader.Read("count", count);
@@ -148,6 +149,8 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 	reader.Read("wall_bounce_height", wallBounceHeight);
 	wallSpread = max(0.0f, wallSpread);
 	wallCaps = clamp(wallCaps, 0.0f, 1.0f);
+	reader.Read("visible_share", visibleShare);
+	visibleShare = clamp(visibleShare, 0.0f, 1.0f);
 }
 
 STrailParams::STrailParams(const IItemParamsNode* trail)

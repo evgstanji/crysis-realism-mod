@@ -900,6 +900,7 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 	// CXP: время запуска осколков - в журнал (сколько стоит создать их все разом)
 	CTimeValue startTime = gEnv->pTimer->GetAsyncTime();
 	const bool bounce = pFragments->wall && CXP_FragmentGroundBelow(pos, pFragments->wallBounceHeight);
+	int visible = 0;
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -908,6 +909,13 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 			continue;
 
 		Vec3 dir = CXP_FragmentDirection(pFragments, bounce);
+
+		// CXP: видна только доля visibleShare осколков (модель-трассер в слоте 0), остальные
+		// летят невидимыми - урон и попадания у всех одинаковые
+		if (Random() >= pFragments->visibleShare)
+			pFragment->GetEntity()->SetSlotFlags(0, pFragment->GetEntity()->GetSlotFlags(0) & (~ENTITY_SLOT_RENDER));
+		else
+			++visible;
 
 		// Хозяин осколка - тот, кто бросил гранату: убийство засчитывается ему.
 		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
@@ -938,8 +946,8 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 
 	// CXP: one line a blast - how many fragments came out, the pattern, and how long the launch took
 	// (their flight and hits come in the next frames and are not counted here)
-	CryLogAlways("[CXP] %s: %d of %d fragments (%s)%s, %s%s, launched in %.1f ms at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
-		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visualOnly ? " for the view" : "",
+	CryLogAlways("[CXP] %s: %d of %d fragments (%s, %d shown)%s, %s%s, launched in %.1f ms at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
+		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visible, visualOnly ? " for the view" : "",
 		pFragments->wall ? "wall" : "sphere", bounce ? " (lower half bounced off the ground)" : "",
 		(gEnv->pTimer->GetAsyncTime() - startTime).GetMilliSeconds(), pos.x, pos.y, pos.z,
 		(int)gEnv->bServer, (int)gEnv->bClient, (int)gEnv->bMultiplayer);

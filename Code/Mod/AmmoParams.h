@@ -80,6 +80,7 @@ struct SFragmentParams
 	float	wallSpread;							// толщина пояса: разброс угла над/под горизонтом, градусы (сигма)
 	float	wallCaps;								// доля осколков, летящих равномерно во все стороны (сюда же верх и низ)
 	float	wallBounceHeight;				// земля под взрывом ближе этого (м) - нижняя половина пояса отскакивает вверх; 0 = нет
+	float	visibleShare;						// доля осколков, которые видны (модель-трассер); остальные летят невидимыми
 
 	SFragmentParams(const IItemParamsNode* fragments);
 };

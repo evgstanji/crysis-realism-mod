@@ -323,8 +323,10 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 			pAmmo->SetDestination(m_pWeapon->GetDestination());
 			pAmmo->Launch(pos, dir, vel);
 
+			// CXP: трассер летит по самой дробине (с разбросом ствола и дроби), а не в точку прицела: раньше он
+			// показывал одно, а дробь ложилась в другое место (20.11.2026, кооп)
 			if ((!m_tracerparams.geometry.empty() || !m_tracerparams.effect.empty()) && (ammoCount==GetClipSize() || (ammoCount%m_tracerparams.frequency==0)))
-				EmitTracer(pos,hit,false);
+				EmitTracer(pos,pos+dir*(hit-pos).GetLength(),false);
 
 			m_projectileId = pAmmo->GetEntity()->GetId();
 		}
@@ -449,7 +451,7 @@ void CShotgun::NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, con
 				emit = (!m_tracerparams.geometry.empty() || !m_tracerparams.effect.empty()) && (ammoCount==GetClipSize() || (ammoCount%m_tracerparams.frequency==0));
 
 			if (emit)
-				EmitTracer(pos,hit,false);
+				EmitTracer(pos,pos+pdir*(hit-pos).GetLength(),false);	// CXP: по самой дробине (см. Shoot)
 
 			m_projectileId = pAmmo->GetEntity()->GetId();
 		}

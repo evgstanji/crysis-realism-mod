@@ -299,6 +299,7 @@ void CPlayerRotation::ProcessCXPFreeAim()
 	bool center = false;
 	bool zoomed = false;
 	bool zooming = false;
+	bool snap = false;	// оружие сразу по центру взгляда, без доводки (оптика, ствол без отставания в прицеле)
 	const char *weaponName = "";
 	if (active)
 	{
@@ -329,18 +330,24 @@ void CPlayerRotation::ProcessCXPFreeAim()
 
 			if (!pWeapon)
 				active = false;
-			else if (pWeapon->IsZooming())
-			{
-				center = true;	// вход в прицел и выход из него
-				zooming = true;
-			}
-			else if (pWeapon->IsZoomed())
+			else if (pWeapon->IsZooming() || pWeapon->IsZoomed())
 			{
 				// снайперский прицел и LAW: рамка нарисована поверх экрана и не двигается - мушка по центру.
 				// Другие режимы прицела - только CIronSight (WeaponSystem.cpp), CScope - его наследник.
 				CWeapon *pCWeapon = static_cast<CWeapon *>(pWeapon);
 				CIronSight *pZoom = static_cast<CIronSight *>(pCWeapon->GetZoomMode(pCWeapon->GetCurrentZoomMode()));
-				if (!pZoom || pZoom->IsScope() || g_pGameCVars->cl_cxpFreeAimZoomInertia <= 0.0f)
+				// Оптика с рамкой (снайперский прицел, Гаусс, LAW) и ствол без отставания в прицеле
+				// (cl_cxpFreeAimZoomLag 0 - снайперка): оружие встаёт по центру сразу, а не доводкой. Раньше пуля,
+				// выпущенная сразу после входа в оптику, летела с остатком люфта (20.11.2026, кооп: «в снайперском
+				// прицеле всё летит криво»).
+				if (!pZoom || pZoom->IsScope() || g_pGameCVars->cl_cxpFreeAimZoomLag <= 0.0f)
+					snap = true;
+				if (pWeapon->IsZooming())
+				{
+					center = true;	// вход в прицел и выход из него
+					zooming = true;
+				}
+				else if (!pZoom || pZoom->IsScope() || g_pGameCVars->cl_cxpFreeAimZoomInertia <= 0.0f)
 					center = true;
 				else
 					zoomed = true;
@@ -368,9 +375,10 @@ void CPlayerRotation::ProcessCXPFreeAim()
 
 		if (center)
 		{
-			// оружие поднимается к центру взгляда, камера идёт за мышью как обычно
+			// оружие поднимается к центру взгляда, камера идёт за мышью как обычно; у оптики и ствола без
+			// отставания в прицеле - сразу (snap)
 			mode = 3;
-			const float k = min(1.0f, g_pGameCVars->cl_cxpFreeAimCenterSpeed * m_frameTime);
+			const float k = snap ? 1.0f : min(1.0f, g_pGameCVars->cl_cxpFreeAimCenterSpeed * m_frameTime);
 			CXP_FreeAimCenterAxis(m_cxpFreeAim.z, k);
 			CXP_FreeAimCenterAxis(m_cxpFreeAim.x, k);
 		}

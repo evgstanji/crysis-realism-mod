@@ -27,6 +27,9 @@ TeamInstantAction.START_TIMER								= 30; -- starting countdown timer
 
 TeamInstantAction.TEAM_SPAWN_LOCATIONS			= true;
 TeamInstantAction.NEUTRAL_SPAWN_LOCATIONS	= true;
+-- CXP coop (2026-11-20): a dropped weapon (a killed soldier's too) stays 5 minutes, not the
+-- network game's 45 s (InstantAction.WEAPON_ABANDONED_TIME); in single player it stays for good.
+TeamInstantAction.WEAPON_ABANDONED_TIME	= 300;
 
 TeamInstantAction.TEAMSCORE_TEAM0_KEY 			= 10;
 TeamInstantAction.TEAMSCORE_TEAM1_KEY 			= 11;

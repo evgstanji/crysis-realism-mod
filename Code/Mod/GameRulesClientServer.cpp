@@ -220,7 +220,13 @@ void CGameRules::ServerHit(const HitInfo &hitInfo)
 
 			info.damage=pWeapon->GetDamage(info.fmId, distance);
 			
-			if (info.type!=GetHitTypeId(pWeapon->GetDamageType(info.fmId)))
+			// CXP: тип урона патрона по технике (vehicle_hit_type, ставит CBullet) - не "чужой" тип
+			bool ammoVehicleHitType = false;
+			if (IFireMode *pHitFireMode = pWeapon->GetFireMode(info.fmId))
+				if (const SAmmoParams *pHitAmmo = g_pGame->GetWeaponSystem()->GetAmmoParams(pHitFireMode->GetAmmoType()))
+					ammoVehicleHitType = !pHitAmmo->vehicleHitType.empty() && info.type == GetHitTypeId(pHitAmmo->vehicleHitType.c_str());
+
+			if (info.type!=GetHitTypeId(pWeapon->GetDamageType(info.fmId)) && !ammoVehicleHitType)
 			{
 //				CryLogAlways("WARNING: MISMATCHING DAMAGE TYPE!! (dmg: %d   weapon: %s   fmId: %d   type: %d)", info.damage, pWeapon->GetEntity()->GetClass()->GetName(), info.fmId, info.type);
 				info.damage=0;

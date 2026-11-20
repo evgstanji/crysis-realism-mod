@@ -300,6 +300,7 @@ void SAmmoParams::LoadFlagsAndParams()
 		reader.Read("hitPoints",hitPoints);
 		reader.Read("noBulletHits",noBulletHits);
 		reader.Read("quietRemoval",quietRemoval);
+		reader.Read("vehicle_hit_type", vehicleHitType);	// CXP: см. AmmoParams.h
 		reader.Read("sleepTime", sleepTime);
 
 		const char* typeName=0;

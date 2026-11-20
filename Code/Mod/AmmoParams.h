@@ -144,6 +144,7 @@ struct SAmmoParams
 	SExplosionParams*			pExplosion;
 	SFlashbangParams*			pFlashbang;
 	SFragmentParams*			pFragments;		// CXP: 0, если в XML нет блока <fragments>
+	string	vehicleHitType;					// CXP: тип урона, которым патрон бьёт по технике (<params> vehicle_hit_type); "" = как по всему
 	SWhizParams*					pWhiz;
 	SWhizParams*					pRicochet;
 	STrailParams*					pTrail;

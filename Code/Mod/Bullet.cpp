@@ -17,6 +17,7 @@ History:
 #include <IEntitySystem.h>
 #include <IGameTokens.h>
 #include "AmmoParams.h"
+#include "IVehicleSystem.h"
 
 
 int CBullet::m_waterMaterialId = -1;
@@ -113,6 +114,15 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 					CWeapon *pWeapon=GetWeapon();
 					if (pWeapon && pWeapon->GetForcedHitMaterial() != -1)
 						hitInfo.material=pGameRules->GetHitMaterialIdFromSurfaceId(pWeapon->GetForcedHitMaterial());
+				}
+
+				// CXP: патрон с vehicle_hit_type (зажигательный) бьёт по технике своим типом урона -
+				// по нему в XML техники поджигаются бензобаки; по людям и всему остальному - обычным.
+				// CGameRules::ServerHit такой тип не обнуляет.
+				if (!m_pAmmoParams->vehicleHitType.empty() && g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(pTarget->GetId()))
+				{
+					if (int vehicleHitType = pGameRules->GetHitTypeId(m_pAmmoParams->vehicleHitType.c_str()))
+						hitInfo.type = vehicleHitType;
 				}
 
 				pGameRules->ClientHit(hitInfo);

@@ -40,6 +40,8 @@ protected:
 			ResetValue(camshake_rotate,	Vec3(0));
       ResetValue(camshake_shift,	Vec3(0));
 			ResetValue(camshake_perShot,	0.0f);
+			ResetValue(single_shot_sound,	false);
+			ResetValue(single_shot_tail,	false);
 		}
 
 		void GetMemoryStatistics(ICrySizer * s)
@@ -56,7 +58,13 @@ protected:
 		float acceleration;
 		float	deceleration;
 		ItemString barrel_attachment;
-		ItemString engine_attachment;		
+		ItemString engine_attachment;
+		// CXP: очередь звучит одиночными выстрелами - каждый выстрел играет звук действия
+		// fire (fire_cock), как в одиночном режиме, с частотой скорострельности (rate);
+		// зацикленный звук очереди (rapid_fire) не играет. single_shot_tail - оставить
+		// звук хвоста после очереди (spin_down).
+		bool single_shot_sound;
+		bool single_shot_tail;
 
 	};
 
@@ -110,7 +118,8 @@ public:
 	virtual bool AllowZoom() const;
 
 	virtual const char *GetType() const;
-	virtual int PlayActionSAFlags(int flags) { return (flags | CItem::eIPAF_Animation) & ~CItem::eIPAF_Sound; };
+	// CXP: со single_shot_sound у каждого выстрела очереди есть свой звук (иначе - только анимация)
+	virtual int PlayActionSAFlags(int flags) { return m_rapidparams.single_shot_sound ? (flags | CItem::eIPAF_Sound | CItem::eIPAF_Animation) : ((flags | CItem::eIPAF_Animation) & ~CItem::eIPAF_Sound); };
 	// ~CSingle
 
 protected:

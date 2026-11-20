@@ -322,8 +322,13 @@ void CRapid::Accelerate(float acc)
 		m_decelerating = true;
 		if(m_speed>0.0f)
 		{
-			m_pWeapon->PlayAction(m_actions.spin_down, 0, false, CItem::eIPAF_Default|CItem::eIPAF_CleanBlending);
-			if(m_firing)
+			// CXP: при single_shot_sound хвост после очереди звучит, только если single_shot_tail
+			const bool tailSound = !m_rapidparams.single_shot_sound || m_rapidparams.single_shot_tail;
+			int spinDownFlags = CItem::eIPAF_Default|CItem::eIPAF_CleanBlending;
+			if (!tailSound)
+				spinDownFlags &= ~CItem::eIPAF_Sound;
+			m_pWeapon->PlayAction(m_actions.spin_down, 0, false, spinDownFlags);
+			if(m_firing && tailSound)
 				m_pWeapon->PlayAction(m_actions.spin_down_tail);
 		}
 
@@ -386,6 +391,17 @@ void CRapid::UpdateRotation(float frameTime)
 //------------------------------------------------------------------------
 void CRapid::UpdateSound(float frameTime)
 {
+	// CXP: очередь звучит одиночными выстрелами (single_shot_sound) - зацикленный звук не нужен
+	if (m_rapidparams.single_shot_sound)
+	{
+		if (m_soundId != INVALID_SOUNDID)
+		{
+			m_pWeapon->StopSound(m_soundId);
+			m_soundId = INVALID_SOUNDID;
+		}
+		return;
+	}
+
 	if (m_speed >= 0.00001f)
 	{
 		if (m_soundId == INVALID_SOUNDID)

@@ -93,6 +93,8 @@ struct SCVars
 	float g_ironSightSpeedScale;
 	// CXP: потолок числа осколков на один взрыв. 0 = без ограничения
 	int   g_fragmentsMaxCount;
+	// CXP: 1 = журнал урона технике - на каждое попадание и взрыв какой узел машины сколько получил
+	int   g_cxpVehicleDamageLog;
 	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
 	int   g_cxpCoopDifficulty;
 

@@ -31,6 +31,49 @@ History:
 #include "Weapon.h"
 #include "WeaponSystem.h"
 #include "Projectile.h"	// CXP: CProjectile::IsFragment в ServerHit
+
+// CXP: журнал урона технике (g_cxpVehicleDamageLog): снимок урона узлов машины до попадания
+// или взрыва и строка в журнал после - какой узел (Hull, Engine, wheel1...) сколько получил
+namespace
+{
+	struct SCXPVehicleDamageSnapshot
+	{
+		IVehicle *pVehicle;
+		int count;
+		float before[32];
+
+		explicit SCXPVehicleDamageSnapshot(IVehicle *pV) : pVehicle(pV), count(0)
+		{
+			if (!pVehicle)
+				return;
+			count = min(pVehicle->GetComponentCount(), 32);
+			for (int i = 0; i < count; ++i)
+				before[i] = pVehicle->GetComponent(i)->GetDamageRatio();
+		}
+
+		void Log(const char *what, const char *hitType, float damage) const
+		{
+			if (!pVehicle)
+				return;
+			string changes;
+			char buf[160];
+			for (int i = 0; i < count; ++i)
+			{
+				IVehicleComponent *pComponent = pVehicle->GetComponent(i);
+				float after = pComponent->GetDamageRatio();
+				if (fabsf(after - before[i]) > 0.0001f)
+				{
+					_snprintf(buf, sizeof(buf), " %s %.3f->%.3f", pComponent->GetComponentName(), before[i], after);
+					buf[sizeof(buf) - 1] = 0;
+					changes += buf;
+				}
+			}
+			CryLogAlways("[CXP] %s %s (%s): %s, damage %.0f:%s", what, pVehicle->GetEntity()->GetName(),
+				pVehicle->GetEntity()->GetClass()->GetName(), hitType ? hitType : "?", damage,
+				changes.empty() ? " no component damaged" : changes.c_str());
+		}
+	};
+}
 #include "Radio.h"
 #include "SoundMoods.h"
 #include "IWorldQuery.h"
@@ -289,7 +332,13 @@ void CGameRules::ServerHit(const HitInfo &hitInfo)
 
 	++m_processingHit;
 
+	// CXP: журнал урона технике - снимок узлов до попадания, строка в журнал после
+	IVehicle *pCXPHitVehicle = (g_pGameCVars->g_cxpVehicleDamageLog && info.targetId) ? g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(info.targetId) : 0;
+	SCXPVehicleDamageSnapshot cxpVehicleDamage(pCXPHitVehicle);
+
 	ProcessServerHit(info);
+
+	cxpVehicleDamage.Log("hit on", GetHitType(info.type), (float)info.damage);
 
 	while (!m_queuedHits.empty())
 	{
@@ -573,7 +622,19 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 			fHealthBeforeExplosion = pClientActor->GetHealth();
 		}
 
-		CallScript(m_serverStateScript, "OnExplosion", m_scriptExplosionInfo);    
+		// CXP: журнал урона технике от взрыва - снимок узлов задетых машин до раздачи урона
+		std::vector<SCXPVehicleDamageSnapshot> cxpExplodedVehicles;
+		if (g_pGameCVars->g_cxpVehicleDamageLog)
+		{
+			for (TExplosionAffectedEntities::const_iterator it = affectedEntities.begin(); it != affectedEntities.end(); ++it)
+				if (IVehicle *pV = it->first ? g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(it->first->GetId()) : 0)
+					cxpExplodedVehicles.push_back(SCXPVehicleDamageSnapshot(pV));
+		}
+
+		CallScript(m_serverStateScript, "OnExplosion", m_scriptExplosionInfo);
+
+		for (size_t v = 0; v < cxpExplodedVehicles.size(); ++v)
+			cxpExplodedVehicles[v].Log("explosion at", GetHitType(explosionInfo.type), explosionInfo.damage);    
 
 		if(pClientActor)
 		{

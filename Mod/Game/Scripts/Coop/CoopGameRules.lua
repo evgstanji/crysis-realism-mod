@@ -50,6 +50,14 @@ if (AI and AI.RegisterWithAI and not g_CoopOrigRegisterWithAI) then
 		if (not CryAction.IsServer()) then
 			return CoopCallRegister(a, b, c, d, e, f);
 		end
+		-- CXP coop (2026-11-20): a player without an actor (seen at a checkpoint load with friends kept)
+		-- crashed the host in CryAction: its player branch has no null check and a co-op load runs as
+		-- single player. HUD.CoopHasActor logs what such an entity is; the call is skipped.
+		if (b == AIOBJECT_PLAYER and HUD and HUD.CoopHasActor and not HUD.CoopHasActor(a)) then
+			local ent = System.GetEntity(a);
+			System.LogAlways("[Coop] AI.RegisterWithAI(player) skipped: no actor for "..tostring(ent and ent:GetName() or a));
+			return nil;
+		end
 		System.ExecuteCommand("coop_sp_scope 1");
 		local ok, res = pcall(CoopCallRegister, a, b, c, d, e, f);
 		System.ExecuteCommand("coop_sp_scope 0");

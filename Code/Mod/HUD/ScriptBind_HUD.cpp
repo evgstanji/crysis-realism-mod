@@ -72,6 +72,7 @@ void CScriptBind_HUD::RegisterMethods()
 	SCRIPT_REG_TEMPLFUNC(SetUsability, "objId, message");
 	SCRIPT_REG_TEMPLFUNC(CoopIsVehicleCrewHostile, "vehicleId, userId");
 	SCRIPT_REG_TEMPLFUNC(CoopIsAirborne, "playerId");
+	SCRIPT_REG_TEMPLFUNC(CoopHasActor, "entityId");
 	SCRIPT_REG_FUNC(CoopIsPlayingCutscene);
 	SCRIPT_REG_FUNC(CoopLoadCheckpoint);
 	SCRIPT_REG_TEMPLFUNC(CoopReviveState, "op, targetId, reviverId, seconds");
@@ -195,6 +196,28 @@ int CScriptBind_HUD::CoopIsVehicleCrewHostile(IFunctionHandler *pH, ScriptHandle
 int CScriptBind_HUD::CoopIsAirborne(IFunctionHandler *pH, ScriptHandle playerId)
 {
 	return pH->EndFunction(CoopAI::IsAirborne((EntityId)playerId.n));
+}
+
+// CXP coop (2026-11-20): has this entity an actor? AI.RegisterWithAI for a player without one crashed
+// the host in CryAction (CScriptBind_AI::RegisterWithAI: its AIOBJECT_PLAYER branch reads the actor's
+// game object with no null check; in a network game it returns at once, but a co-op checkpoint load
+// runs as single player). Seen at a load with two friends kept in the game (CryAction+0xA80C5, read
+// of 0x4). CoopGameRules.lua asks this first; the details of such an entity go to the log.
+int CScriptBind_HUD::CoopHasActor(IFunctionHandler *pH, ScriptHandle entityId)
+{
+	const EntityId id = (EntityId)entityId.n;
+	if (g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(id))
+		return pH->EndFunction(true);
+	if (IEntity *pEntity = gEnv->pEntitySystem->GetEntity(id))
+		CryLogAlways("[Coop] %s (id %u, class %s) has no actor: flags 0x%x%s%s, game object %s, loading a save %s",
+			pEntity->GetName(), id, pEntity->GetClass()->GetName(), pEntity->GetFlags(),
+			(pEntity->GetFlags() & ENTITY_FLAG_UNREMOVABLE) ? " unremovable" : "",
+			pEntity->IsGarbage() ? " garbage" : "",
+			pEntity->GetProxy(ENTITY_PROXY_USER) ? "yes" : "no",
+			gEnv->pSystem->IsSerializingFile() ? "yes" : "no");
+	else
+		CryLogAlways("[Coop] entity %u has no actor (and no entity)", id);
+	return pH->EndFunction(false);
 }
 
 // the revive state from the rules (see CoopRevive::OnState)

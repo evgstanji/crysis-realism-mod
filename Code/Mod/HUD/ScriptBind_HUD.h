@@ -42,6 +42,7 @@ protected:
 	virtual int SetUsability(IFunctionHandler *pH, int objId, const char* pMessage);
 	virtual int CoopIsVehicleCrewHostile(IFunctionHandler *pH, ScriptHandle vehicleId, ScriptHandle userId);
 	virtual int CoopIsAirborne(IFunctionHandler *pH, ScriptHandle playerId);
+	virtual int CoopHasActor(IFunctionHandler *pH, ScriptHandle entityId);
 	virtual int CoopIsPlayingCutscene(IFunctionHandler *pH);
 	virtual int CoopLoadCheckpoint(IFunctionHandler *pH);
 	virtual int CoopReviveState(IFunctionHandler *pH, int op, ScriptHandle targetId, ScriptHandle reviverId, float seconds);

@@ -126,6 +126,10 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 , damageDropPerMeter(0.0f)
 , damageDropMinDistance(0.0f)
 , hitType("bullet")
+, wall(false)
+, wallSpread(8.0f)
+, wallCaps(0.1f)
+, wallBounceHeight(1.0f)
 {
 	CItemParamReader reader(fragments);
 	reader.Read("count", count);
@@ -135,6 +139,15 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 	reader.Read("damage_drop_per_meter", damageDropPerMeter);
 	reader.Read("damage_drop_min_distance", damageDropMinDistance);
 	reader.Read("hit_type", hitType);
+
+	string pattern;
+	reader.Read("pattern", pattern);
+	wall = !stricmp(pattern.c_str(), "wall");
+	reader.Read("wall_spread", wallSpread);
+	reader.Read("wall_caps", wallCaps);
+	reader.Read("wall_bounce_height", wallBounceHeight);
+	wallSpread = max(0.0f, wallSpread);
+	wallCaps = clamp(wallCaps, 0.0f, 1.0f);
 }
 
 STrailParams::STrailParams(const IItemParamsNode* trail)

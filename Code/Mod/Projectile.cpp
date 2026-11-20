@@ -828,6 +828,52 @@ void CProjectile::SpawnVisualFragments(const ExplosionInfo &explosionInfo)
 }
 
 //------------------------------------------------------------------------
+// CXP: случайное число по нормальному закону (среднее 0, разброс-сигма 1), метод Бокса-Мюллера.
+static float CXP_RandomGaussian()
+{
+	float u1 = max(Random(), 1e-7f);
+	float u2 = Random();
+	return cry_sqrtf(-2.0f * logf(u1)) * cry_cosf(gf_PI2 * u2);
+}
+
+//------------------------------------------------------------------------
+// CXP: есть ли под точкой взрыва земля или что-то твёрдое ближе height метров.
+// Сама граната - физическая частица, этот луч её не видит.
+static bool CXP_FragmentGroundBelow(const Vec3 &pos, float height)
+{
+	if (height <= 0.0f)
+		return false;
+	ray_hit hit;
+	return gEnv->pPhysicalWorld->RayWorldIntersection(pos, Vec3(0.0f, 0.0f, -height),
+		ent_terrain|ent_static|ent_sleeping_rigid|ent_rigid, rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1) > 0;
+}
+
+//------------------------------------------------------------------------
+// CXP: направление одного осколка (форма разлёта - SFragmentParams::wall).
+// "sphere": равномерно по всей сфере - высота z берётся равномерно от -1 до 1, угол по
+// горизонтали - от 0 до 360 градусов (если брать случайными оба угла, осколки сгущались бы у полюсов).
+// "wall": граната будто стоит вертикально. Доля wallCaps летит как "sphere" (сюда же верх и низ),
+// остальные - поясом, перпендикулярно стенкам: угол над горизонтом по нормальному закону с
+// разбросом wallSpread градусов. bounce - под взрывом земля: осколки пояса, летящие вниз,
+// отскакивают от неё вверх под тем же углом.
+static Vec3 CXP_FragmentDirection(const SFragmentParams *pFragments, bool bounce)
+{
+	float angle = Random(0.0f, gf_PI2);
+	if (pFragments->wall && Random() >= pFragments->wallCaps)
+	{
+		float elevation = CXP_RandomGaussian() * DEG2RAD(pFragments->wallSpread);
+		elevation = clamp(elevation, -gf_PI * 0.5f, gf_PI * 0.5f);
+		if (bounce && elevation < 0.0f)
+			elevation = -elevation;
+		float c = cry_cosf(elevation);
+		return Vec3(c * cry_cosf(angle), c * cry_sinf(angle), cry_sinf(elevation));
+	}
+	float z = Random(-1.0f, 1.0f);
+	float r = cry_sqrtf(max(0.0f, 1.0f - z * z));
+	return Vec3(r * cry_cosf(angle), r * cry_sinf(angle), z);
+}
+
+//------------------------------------------------------------------------
 // CXP: the launch itself (was the body of SpawnFragments)
 int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos, EntityId ownerId, EntityId weaponId, int fmId, bool visualOnly)
 {
@@ -851,19 +897,17 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 	int hitTypeId = g_pGame->GetGameRules()->GetHitTypeId(pFragments->hitType.c_str());
 	int spawned = 0;
 
+	// CXP: время запуска осколков - в журнал (сколько стоит создать их все разом)
+	CTimeValue startTime = gEnv->pTimer->GetAsyncTime();
+	const bool bounce = pFragments->wall && CXP_FragmentGroundBelow(pos, pFragments->wallBounceHeight);
+
 	for (int i = 0; i < count; ++i)
 	{
 		CProjectile *pFragment = g_pGame->GetWeaponSystem()->SpawnAmmo(pFragmentClass, false);
 		if (!pFragment)
 			continue;
 
-		// Случайное направление, равномерно по всей сфере: высота z берётся
-		// равномерно от -1 до 1, угол по горизонтали - от 0 до 360 градусов.
-		// (Если брать случайными оба угла, осколки сгущались бы у полюсов.)
-		float z = Random(-1.0f, 1.0f);
-		float angle = Random(0.0f, gf_PI2);
-		float r = cry_sqrtf(max(0.0f, 1.0f - z * z));
-		Vec3 dir(r * cry_cosf(angle), r * cry_sinf(angle), z);
+		Vec3 dir = CXP_FragmentDirection(pFragments, bounce);
 
 		// Хозяин осколка - тот, кто бросил гранату: убийство засчитывается ему.
 		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
@@ -892,9 +936,12 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 		++spawned;
 	}
 
-	// CXP: one line a blast - how many fragments came out (checking the co-op game)
-	CryLogAlways("[CXP] %s: %d of %d fragments (%s)%s at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
-		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visualOnly ? " for the view" : "", pos.x, pos.y, pos.z,
+	// CXP: one line a blast - how many fragments came out, the pattern, and how long the launch took
+	// (their flight and hits come in the next frames and are not counted here)
+	CryLogAlways("[CXP] %s: %d of %d fragments (%s)%s, %s%s, launched in %.1f ms at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
+		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visualOnly ? " for the view" : "",
+		pFragments->wall ? "wall" : "sphere", bounce ? " (lower half bounced off the ground)" : "",
+		(gEnv->pTimer->GetAsyncTime() - startTime).GetMilliSeconds(), pos.x, pos.y, pos.z,
 		(int)gEnv->bServer, (int)gEnv->bClient, (int)gEnv->bMultiplayer);
 	return spawned;
 }

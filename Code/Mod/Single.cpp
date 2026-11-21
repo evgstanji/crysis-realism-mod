@@ -2879,10 +2879,10 @@ void CSingle::UpdateRecoil(float frameTime)
 }
 
 //------------------------------------------------------------------------
-// CXP coop: this machine is the server and the weapon belongs to a player of another machine
+// CXP coop: this machine is the server of a co-op campaign and the weapon belongs to a player of another machine
 bool CSingle::CXPRemotePlayerShot() const
 {
-	if (!gEnv->bServer)
+	if (!gEnv->bServer || !CoopAI::IsCoopSession())
 		return false;
 	CActor *pActor = m_pWeapon->GetOwnerActor();
 	return pActor && pActor->IsPlayer() && !pActor->IsClient();

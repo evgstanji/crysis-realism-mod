@@ -153,7 +153,7 @@ void CRapid::Update(float frameTime, uint frameId)
 					SmokeEffect();
 					if (CXPManualReload())	// CXP_IMM W15: the trigger is still held on an empty magazine: one dry click
 						CXPEmptyTrigger(false);
-					else
+					else if (!CXPRemotePlayerShot())	// CXP coop: another machine's player reloads by his own request (SvRequestReload)
 						m_pWeapon->Reload();
 				}
 			}
@@ -165,7 +165,7 @@ void CRapid::Update(float frameTime, uint frameId)
 		if (OutOfAmmo() && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 		{
 			SmokeEffect();
-			if (!CXPManualReload())	// CXP_IMM W15
+			if (!CXPManualReload() && !CXPRemotePlayerShot())	// CXP_IMM W15; CXP coop: see above
 				m_pWeapon->Reload();
 		}
 	}

@@ -21,3 +21,8 @@ inline bool CXP_UseMPSuitRules()
 {
 	return gEnv->bMultiplayer && !CoopAI::IsCoopSession();
 }
+
+// CXP_IMM (weapon feel, 2026-11-21): the human player of this machine, in single player or a co-op campaign.
+// Not a real multiplayer game, not the copies of other players, not the bots and not the AI companion, whose
+// aim and reloads are run by a program.
+bool CXP_IsOwnHumanPlayer(const IActor *pActor);

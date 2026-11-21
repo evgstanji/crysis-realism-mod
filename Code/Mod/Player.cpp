@@ -1823,7 +1823,7 @@ void CPlayer::CXPUpdateReadyPose(const SViewParams &viewParams, Quat &readyTurn)
 		inSights = pWeapon->IsZoomed() && !zooming;
 	}
 
-	if (pWeapon && !zooming && !inSights && g_pGameCVars->cl_cxpReadyPose != 0 && !gEnv->bMultiplayer && IsClient() && !IsThirdPerson()
+	if (pWeapon && !zooming && !inSights && g_pGameCVars->cl_cxpReadyPose != 0 && CXP_IsOwnHumanPlayer(this) && !IsThirdPerson()
 		&& GetHealth() > 0 && !m_linkStats.linkID && !m_stats.mountedWeaponID && m_stats.forceLookVector.len2() <= 0.001f
 		&& !pItem->IsModifying() && !pItem->IsMounted())
 	{

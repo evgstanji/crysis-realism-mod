@@ -456,8 +456,8 @@ Ang3 CPlayerRotation::ProcessCXPRecoilHands()
 
 	float share = 0.0f, limit = 0.0f;
 	const char *mode = "camera only";
-	if (g_pGameCVars->cl_cxpRecoilHands != 0 && g_pGameCVars->cl_cxpFreeAim != 0 && !gEnv->bMultiplayer
-		&& m_player.IsClient() && !m_player.IsThirdPerson()
+	if (g_pGameCVars->cl_cxpRecoilHands != 0 && g_pGameCVars->cl_cxpFreeAim != 0 && CXP_IsOwnHumanPlayer(&m_player)
+		&& !m_player.IsThirdPerson()
 		&& m_player.m_stats.forceLookVector.len2() <= 0.001f && !m_player.m_linkStats.linkID && !m_stats.mountedWeaponID
 		&& m_player.GetHealth() > 0 && !(m_stats.inAir && m_stats.inZeroG) && m_stats.inFreefall.Value() == 0)
 	{

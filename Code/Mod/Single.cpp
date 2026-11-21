@@ -21,6 +21,8 @@ History:
 #include "GameCVars.h"
 #include "CXPAIFear.h"	// CXP: страх солдат ИИ - разброс и огонь по площади
 #include "CXPVehicleArmor.h"	// CXP_VEH 33: bots in vehicles aim at the hull
+#include "CXPCoopRules.h"	// CXP coop: the weapon feel works for the own player in a co-op campaign
+#include "CoopAgent.h"
 #include "HUD/HUD.h"
 #include "HUD/HUDRadar.h"
 #include "WeaponSystem.h"
@@ -2892,10 +2894,16 @@ bool CSingle::CXPRemotePlayerShot() const
 // guns and single-shot weapons (LAW, grenade launcher, Gauss) keep the vanilla behaviour.
 bool CSingle::CXPManualReload() const
 {
-	if (g_pGameCVars->g_cxpAutoReload == 1 || gEnv->bMultiplayer || GetClipSize() <= 1)
+	if (g_pGameCVars->g_cxpAutoReload == 1 || GetClipSize() <= 1)
 		return false;
 	CActor *pActor = m_pWeapon->GetOwnerActor();
-	return pActor && pActor->IsClient() && !pActor->GetLinkedVehicle() && !m_pWeapon->IsMounted();
+	return CXP_IsOwnHumanPlayer(pActor) && !pActor->GetLinkedVehicle() && !m_pWeapon->IsMounted();
+}
+
+//------------------------------------------------------------------------
+bool CXP_IsOwnHumanPlayer(const IActor *pActor)
+{
+	return pActor && pActor->IsPlayer() && pActor->IsClient() && !CXP_UseMPSuitRules() && !CoopAgent::IsCompanion();
 }
 
 //------------------------------------------------------------------------
@@ -2944,10 +2952,10 @@ void CSingle::CXPOnShot()
 // CXP_IMM W26: only the player's own weapon, only after a real burst; the Gauss has no powder to smoke
 bool CSingle::CXPBarrelHot(int id)
 {
-	if (!g_pGameCVars->cl_cxpMuzzleSmoke || gEnv->bMultiplayer || m_muzzlesmokeice.helper[id].empty())
+	if (!g_pGameCVars->cl_cxpMuzzleSmoke || m_muzzlesmokeice.helper[id].empty())
 		return false;
 	CActor *pActor = m_pWeapon->GetOwnerActor();
-	if (!pActor || !pActor->IsClient() || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
+	if (!CXP_IsOwnHumanPlayer(pActor) || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
 		return false;
 	const char *className = m_pWeapon->GetEntity()->GetClass()->GetName();
 	if (!strcmp(className, "GaussRifle"))
@@ -3005,10 +3013,10 @@ static bool CXPIsCasingEffect(IMaterialEffects *pMFX, TMFXEffectId effectId, con
 void CSingle::CXPCasingSound(int id)
 {
 	const int mode = g_pGameCVars->cl_cxpCasingSound;
-	if (!mode || gEnv->bMultiplayer)
+	if (!mode)
 		return;
 	CActor *pActor = m_pWeapon->GetOwnerActor();
-	if (!pActor || !pActor->IsClient() || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
+	if (!CXP_IsOwnHumanPlayer(pActor) || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
 		return;
 
 	string effect(m_reject.effect[id].c_str());

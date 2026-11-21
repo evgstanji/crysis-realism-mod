@@ -371,7 +371,38 @@ void CHUDRadar::Update(float fDeltaTime)
 	}
 
 	if(!m_flashRadar->IsAvailable("setObjectArray"))
+	{
+		// CXP_IMM 14 (21.11.2026): CXP has no mini-map (HUD_RadarCompassStealth.gfx is an empty file), so the update stops here.
+		// That also stopped two things that do not need the radar: the binocular rangefinder and the marks on the M map.
+		// Only these two are kept. The proximity scan stays off: aim assist and the broad scan read it. hud_cxpMapFix 0 = as before
+		if(g_pGameCVars->hud_cxpMapFix)
+		{
+			static bool s_cxpMapFixLogged = false;
+			if(!s_cxpMapFixLogged)
+			{
+				s_cxpMapFixLogged = true;
+				CryLogAlways("[CXP_IMM] 14 no radar Flash: the binocular rangefinder and the M map are updated without it");
+			}
+
+			UpdateBinoculars(pActor, fDeltaTime);
+
+			// temporary marks must still expire
+			const float cxpNow = gEnv->pTimer->GetFrameStartTime().GetSeconds();
+			for(int t = 0; t < (int)m_tempEntitiesOnRadar.size(); ++t)
+			{
+				const float cxpAge = cxpNow - m_tempEntitiesOnRadar[t].m_spawnTime;
+				if(cxpAge > m_tempEntitiesOnRadar[t].m_timeLimit || cxpAge < 0.0f)
+				{
+					m_tempEntitiesOnRadar.erase(m_tempEntitiesOnRadar.begin() + t);
+					--t;
+				}
+			}
+
+			if(m_renderMiniMap)
+				RenderMapOverlay();
+		}
 		return;
+	}
 
 	//double array buffer for flash transfer optimization
 	ArrayFillHelper<double, FVAT_Double, NUM_ARRAY_FILL_HELPER_SIZE> entityValues (m_flashRadar->GetFlashPlayer(), "m_allValues");
@@ -1577,6 +1608,11 @@ void CHUDRadar::ComputeMiniMapResolution()
 //------------------------------------------------------------------------
 void CHUDRadar::OnLoadingComplete(ILevel *pLevel)
 {
+	// CXP_IMM: the immersion switches in force on this level
+	CryLogAlways("[CXP_IMM] switches: g_useHitSoundFeedback %d, hud_voicemode %d, hud_cxpMapFix %d, hud_cxpMapEnemies %d, hud_cxpBinocularScan %d, hud_cxpTutorialHints %d, hud_cxpAmmoPickupInfo %d, hud_cxpVehicleMarks %d",
+		g_pGameCVars->g_useHitSoundFeedback, g_pGameCVars->hud_voicemode, g_pGameCVars->hud_cxpMapFix, g_pGameCVars->hud_cxpMapEnemies,
+		g_pGameCVars->hud_cxpBinocularScan, g_pGameCVars->hud_cxpTutorialHints, g_pGameCVars->hud_cxpAmmoPickupInfo, g_pGameCVars->hud_cxpVehicleMarks);
+
 	if(!pLevel)
 	{
 		if(gEnv->pSystem->IsEditor())
@@ -1754,6 +1790,32 @@ void CHUDRadar::LoadMiniMap(const char* mapPath)
 
 	//compute the dimensions of the miniMap
 	ComputeMiniMapResolution();
+}
+
+//-----------------------------------------------------------------------------------------------------
+
+// CXP_IMM 06 (21.11.2026): a hostile soldier or a vehicle with a hostile driver is not drawn on the M map.
+// Teammates, empty and friendly vehicles, objectives and story points stay. hud_cxpMapEnemies 1 = as in vanilla
+static bool CXPIsHiddenMapEnemy(EntityId id, CActor *pPlayer)
+{
+	if(g_pGameCVars->hud_cxpMapEnemies || !pPlayer)
+		return false;
+
+	IAIObject *pPlayerAI = pPlayer->GetEntity()->GetAI();
+	IEntity *pEntity = gEnv->pEntitySystem->GetEntity(id);
+	if(!pPlayerAI || !pEntity)
+		return false;
+
+	if(IVehicle *pVehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(id))
+	{
+		IActor *pDriver = pVehicle->GetDriver();
+		if(!pDriver)
+			return false;
+		pEntity = pDriver->GetEntity();
+	}
+
+	IAIObject *pAI = pEntity->GetAI();
+	return pAI && pAI->IsHostile(pPlayerAI, false);
 }
 
 //-----------------------------------------------------------------------------------------------------
@@ -1951,11 +2013,19 @@ void CHUDRadar::RenderMapOverlay()
 		}
 	}
 
+	// CXP_IMM 06: how many enemy marks are not drawn
+	int cxpHiddenEnemies = 0;
+
 	//draw temporarily tagged units
 	{
 		for(int e = 0; e < m_tempEntitiesOnRadar.size(); ++e)
 		{
 			EntityId id = m_tempEntitiesOnRadar[e].m_id;
+			if(CXPIsHiddenMapEnemy(id, pActor))
+			{
+				++cxpHiddenEnemies;
+				continue;
+			}
 			if(pTempActor = m_pActorSystem->GetActor(id))
 			{
 				if(IVehicle* pVehicle = pTempActor->GetLinkedVehicle())
@@ -2059,6 +2129,12 @@ void CHUDRadar::RenderMapOverlay()
 		if(!pEntity || pEntity->IsHidden())
 		{
 			RemoveFromRadar(uiEntityId);
+			continue;
+		}
+
+		if(CXPIsHiddenMapEnemy(uiEntityId, pActor))
+		{
+			++cxpHiddenEnemies;
 			continue;
 		}
 
@@ -2198,6 +2274,14 @@ void CHUDRadar::RenderMapOverlay()
 		}
 	}
 
+
+	// CXP_IMM 06: one line whenever the number of hidden marks changes
+	static int s_cxpHiddenLogged = -1;
+	if(cxpHiddenEnemies != s_cxpHiddenLogged)
+	{
+		s_cxpHiddenLogged = cxpHiddenEnemies;
+		CryLogAlways("[CXP_IMM] 06 map: %d enemy marks hidden", cxpHiddenEnemies);
+	}
 
 	ComputePositioning(vPlayerPos, &entityValues);
 
@@ -3031,6 +3115,7 @@ void CHUDRadar::UpdateBinoculars(CActor *pActor, float fDeltaTime)
 	{
 		EntityId lookAtObjectID = pActor->GetGameObject()->GetWorldQuery()->GetLookAtEntityId();
 		ray_hit rayHit;
+		memset(&rayHit, 0, sizeof(rayHit)); // CXP_IMM 14: it was read uninitialised when the look-at entity is set in a cinematic
 		if(!lookAtObjectID)
 		{
 			CPlayer *pPlayer = static_cast<CPlayer*> (pActor);
@@ -3051,6 +3136,15 @@ void CHUDRadar::UpdateBinoculars(CActor *pActor, float fDeltaTime)
 			g_pGame->GetHUD()->GetScopes()->SetBinocularsDistance(rayHit.dist);
 		else
 			g_pGame->GetHUD()->GetScopes()->SetBinocularsDistance(0);
+
+		// CXP_IMM 05: hud_cxpBinocularScan 0 = zoom and rangefinder only: nothing is scanned or tagged
+		if(!g_pGameCVars->hud_cxpBinocularScan)
+		{
+			m_lookAtObjectID = 0;
+			m_lookAtTimer = 0.0f;
+			ResetScanner();
+			return;
+		}
 
 		if (lookAtObjectID && lookAtObjectID!=m_lookAtObjectID)
 		{

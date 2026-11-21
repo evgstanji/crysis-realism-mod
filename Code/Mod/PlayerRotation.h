@@ -31,8 +31,12 @@ private:
 	Ang3 m_cxpFreeAimVel;	// CXP: вес рук и ствола - скорость оружия
 	EntityId m_cxpFreeAimWeaponId;	// CXP: ствол, который был в руках (новый достаётся по центру)
 	Ang3 m_cxpFreeAimCamPending;	// CXP: поворот камеры, который ещё не дошёл до оружия (сглаживание рывков)
-	
+	Ang3 m_cxpRecoilHands;	// CXP_IMM W08: the part of the recoil the weapon takes, radians
+	float m_cxpRecoilShare;	// CXP_IMM W08: smoothed share of a small kick the weapon takes
+	float m_cxpRecoilLimit;	// CXP_IMM W08: smoothed limit of the weapon's movement, radians
+
 	void ProcessCXPFreeAim();
+	Ang3 ProcessCXPRecoilHands();	// CXP_IMM W08: divides the recoil, returns the part for the camera
 	void GetStanceAngleLimits(float & minAngle,float & maxAngle);
 	ILINE float GetLocalPitch()
 	{

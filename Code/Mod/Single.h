@@ -248,6 +248,7 @@ protected:
 			ResetValue(spread_prone_m, 0.75f);
 			ResetValue(spread_jump_m, 1.5f);
 			ResetValue(spread_zeroG_m, 1.0f);
+			ResetValue(no_strength_m, 1.0f);	// CXP_WPN_04
 
 		}
 
@@ -263,6 +264,8 @@ protected:
 		float	spread_prone_m;
 		float	spread_jump_m;
 		float	spread_zeroG_m;
+		// CXP_WPN_04: множитель разброса у игрока вне режима "Сила" (и в "Силе" без энергии); 1 - как у всех
+		float	no_strength_m;
 
 		void GetMemoryStatistics(ICrySizer * s)
 		{
@@ -513,6 +516,7 @@ protected:
 			ResetValue(overheating,		"overheating");
 			ResetValue(cooldown,			"cooldown");
 			ResetValue(null_fire, "null_fire");
+			ResetValue(fire_layer, "");	// CXP_WPN_04: второй звук выстрела (имя действия), пусто - нет
 		}
 
 		void GetMemoryStatistics(ICrySizer * s)
@@ -531,6 +535,7 @@ protected:
 			s->Add(overheating);
 			s->Add(cooldown);
 			s->Add(null_fire);
+			s->Add(fire_layer);
 		}
 
 		ItemString	fire;
@@ -547,6 +552,7 @@ protected:
 		ItemString	overheating;
 		ItemString	cooldown;
 		ItemString  null_fire;
+		ItemString  fire_layer;	// CXP_WPN_04
 	};
 
 public:
@@ -686,6 +692,13 @@ public:
 	virtual void UpdateRecoil(float frameTime);
 	virtual void ResetRecoil(bool spread=true);
 
+	// CXP_IMM 03: weapon feel (W15 no automatic reload, W17 casing sound, W26 smoke from a hot barrel)
+	bool CXPManualReload() const;
+	void CXPEmptyTrigger(bool freshPress);
+	void CXPOnShot();
+	void CXPCasingSound(int id);
+	bool CXPBarrelHot(int id);
+
 	virtual void SetRecoilMultiplier(float recoilMult) { m_recoilMultiplier = recoilMult; }
 	virtual float GetRecoilMultiplier() const { return m_recoilMultiplier; }
 
@@ -729,6 +742,11 @@ protected:
 	bool			m_firing;
 	bool			m_reloading;
 	bool			m_emptyclip;
+	bool			m_cxpDryClicked = false;	// CXP_IMM W15: the dry click was heard on this empty magazine
+	bool			m_cxpTriggerPress = false;	// CXP_IMM W15: the current Shoot comes from a new press of the trigger
+	float			m_cxpNextCasing = 0.0f;		// CXP_IMM W17: not every casing of a burst has its own sound
+	float			m_cxpLastShotTime = 0.0f;	// CXP_IMM W26: time of the last shot
+	int				m_cxpBurstShots = 0;		// CXP_IMM W26: rounds fired in a row
 
 	float			m_next_shot_dt;
 	float			m_next_shot;

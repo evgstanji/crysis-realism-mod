@@ -74,6 +74,11 @@ protected:
 
 	typedef std::vector<IVehiclePart*> TTreadParts;
 	TTreadParts m_treadParts;    
+
+	// CXP_VEH 22-23 (21.11.2026): a player at the wheel - heavy turn on the spot, reverse that can climb
+	float m_cxpPivotW;					// yaw rate allowed right now, rad/s (grows with g_cxpTankPivotAccel)
+	float m_cxpPivotPedal;			// throttle share of the turn on the spot (integral part)
+	bool  m_cxpReverseLowFric;	// reverse gear: normal axle friction, up to g_cxpTankReverseSpeed
 };
 
 #endif

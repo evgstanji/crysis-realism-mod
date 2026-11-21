@@ -19,6 +19,8 @@ History:
 #include "Player.h"
 #include "Game.h"
 #include "GameCVars.h"
+#include "CXPAIFear.h"	// CXP: страх солдат ИИ - разброс и огонь по площади
+#include "CXPVehicleArmor.h"	// CXP_VEH 33: bots in vehicles aim at the hull
 #include "HUD/HUD.h"
 #include "HUD/HUDRadar.h"
 #include "WeaponSystem.h"
@@ -741,6 +743,8 @@ void CSingle::PatchParams(const IItemParamsNode *patch)
 void CSingle::Activate(bool activate)
 {
 	m_fired = m_firing = m_reloading = m_emptyclip = m_cocking = false;
+	m_cxpDryClicked = false;	// CXP_IMM W15
+	m_cxpBurstShots = 0;	// CXP_IMM W26
 	m_spinUpTime = 0.0f;
 	m_next_shot = 0.0f;
 	if (m_fireparams.rate > 0.0f)
@@ -897,7 +901,11 @@ void CSingle::StartFire()
 		SpinUpEffect(true);
 	}
 	else
+	{
+		m_cxpTriggerPress = true;	// CXP_IMM W15: this Shoot comes from a new press of the trigger
 		m_firing = Shoot(true);
+		m_cxpTriggerPress = false;
+	}
 
 	if(m_firing && m_fireparams.auto_fire && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 		SetAutoFireTimer(1.0f);
@@ -1416,6 +1424,11 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	{
 		if ((ammoCount <= 0) && !m_reloading && !m_reloadPending)
 		{
+			if (CXPManualReload())	// CXP_IMM W15: a dry click instead of the automatic reload
+			{
+				CXPEmptyTrigger(m_cxpTriggerPress);
+				return false;
+			}
 			m_pWeapon->PlayAction(m_actions.empty_clip);
 			//Auto reload
 			m_pWeapon->Reload();			
@@ -1429,6 +1442,8 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 		return false;
 	}
 
+	CXPOnShot();	// CXP_IMM W15, W26
+
 	// Aim assistance
 	m_pWeapon->AssistAiming();
 
@@ -1439,6 +1454,7 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
   Vec3 hit = GetProbableHit(WEAPON_HIT_RANGE, &bHit, &rayhit);
 	Vec3 pos = GetFiringPos(hit);
 	Vec3 dir = ApplySpread(GetFiringDir(hit, pos), GetSpread());
+	CXPVehicleArmor::CorrectAIShot(m_pWeapon, m_fireparams.ammo_type_class, pos, dir);	// CXP_VEH 33: a bot's cannon at the hull of a vehicle
 	Vec3 vel = GetFiringVelocity(dir);
 
 	// Crysis Coop testing (coop_test_shottrace 1): a player's shot from a
@@ -1491,6 +1507,9 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	flags = PlayActionSAFlags(flags);
 	if(noSound)
 		flags&=~CItem::eIPAF_Sound;
+	// CXP_WPN_04: второй звук выстрела (<actions> fire_layer), до основного действия
+	if (!m_actions.fire_layer.empty())
+		m_pWeapon->PlayAction(m_actions.fire_layer, 0, false, flags & ~(CItem::eIPAF_Animation|CItem::eIPAF_Effect));
 	m_pWeapon->PlayAction(action, 0, false, flags);
 
 	if(zoomedCock)
@@ -1648,7 +1667,7 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	{
 		m_pWeapon->OnOutOfAmmo(ammo);
 
-		if (autoreload && (!pActor || pActor->IsPlayer()))
+		if (autoreload && (!pActor || pActor->IsPlayer()) && !CXPManualReload())	// CXP_IMM W15
 		{
 			m_pWeapon->SetBusy(true);
 			m_pWeapon->GetScheduler()->TimerAction(m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson), CSchedulerAction<ScheduleReload>::Create(m_pWeapon), false);
@@ -2025,6 +2044,16 @@ Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
       else
         dir = (probableHit-firingPos).normalized();
     }
+
+		// CXP: огонь по площади - по цели, которую сейчас не видит, солдат бьёт по кругу вокруг места, где видел её
+		if (!pActor->IsPlayer())
+		{
+			Vec3 cxpTarget;
+			if (CXPAIFear::ApplyAreaFire(pActor->GetEntity(), info.fireTarget, cxpTarget))
+				dir = (cxpTarget-firingPos).normalized();
+			else if (CXPAIFear::ApplyCloseAim(pActor->GetEntity(), cxpTarget) && (cxpTarget-firingPos).GetLengthSquared() > 0.16f)	// CXP_AI_7: вблизи - прямо в корпус
+				dir = (cxpTarget-firingPos).normalized();
+		}
 	}  
   else
   {
@@ -2314,6 +2343,16 @@ void CSingle::SmokeEffect(bool effect)
 		int slot = m_pWeapon->GetStats().fp ? CItem::eIGS_FirstPerson : CItem::eIGS_ThirdPerson;
 		int id = m_pWeapon->GetStats().fp ? 0 : 1;
 
+		// CXP_IMM W26: in a warm level FY71, SCAR, SMG, the shotgun and DSG1 have no smoke after firing, only the frozen variant.
+		// After a real burst a hot barrel gives a small wisp; a short tap leaves the previous wisp alone.
+		bool cxpHotBarrel = false;
+		if (m_muzzlesmoke.effect[id].empty() && g_pGameCVars->i_iceeffects==0 && !g_pGame->GetWeaponSystem()->IsFrozenEnvironment())
+		{
+			cxpHotBarrel = CXPBarrelHot(id);
+			if (!cxpHotBarrel)
+				return;
+		}
+
 		if(m_smokeEffectId)
 			m_smokeEffectId = m_pWeapon->AttachEffect(0,m_smokeEffectId,false);
 
@@ -2324,6 +2363,11 @@ void CSingle::SmokeEffect(bool effect)
 		else if (!m_muzzlesmoke.effect[id].empty())
 		{		
 			m_smokeEffectId = m_pWeapon->AttachEffect(slot, -1, true, m_muzzlesmoke.effect[id].c_str(), m_muzzlesmoke.helper[id].c_str());
+		}
+		else if (cxpHotBarrel)	// CXP_IMM W26: the Hurricane's barrel smoke, smaller, on the helper of the frozen variant
+		{
+			m_smokeEffectId = m_pWeapon->AttachEffect(slot, -1, true, "weapon_fx.gun.steam_on_barrel", m_muzzlesmokeice.helper[id].c_str(),
+				Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), 0.6f);
 		}
 	}
 }
@@ -2435,6 +2479,8 @@ void CSingle::RejectEffect()
 		dir.normalize();
 		m_pWeapon->SpawnEffect(slot, m_reject.effect[id].c_str(), m_reject.helper[id].c_str(),
 			offset, dir, m_reject.scale[id]);
+
+		CXPCasingSound(id);	// CXP_IMM W17
 	}
 }
 
@@ -2511,7 +2557,7 @@ float CSingle::GetSpread() const
 	{
 		if (IAIObject* pAI = m_pWeapon->GetOwner()->GetAI())
 			if (pAI->GetAIType() != AIOBJECT_PLAYER)
-				return m_spread;
+				return m_spread + CXPAIFear::GetSpread(m_pWeapon->GetOwner(), m_pWeapon->GetEntity());	// CXP: разброс от страха (у ИИ m_spread всегда 0)
 	}
 
 	float stanceScale=1.0f;
@@ -2540,11 +2586,20 @@ float CSingle::GetSpread() const
 		rotationSpread = CLAMP(rotationSpread,0.0f,3.0f);
 	}
 	
+	// CXP_WPN_04: <spread> no_strength_m - вне "Силы" (и в "Силе" без энергии) ствол держать нечем
+	float suitScale = 1.0f;
+	if (m_spreadparams.no_strength_m != 1.0f && pActor->GetActorClass() == CPlayer::GetActorClassType())
+	{
+		CNanoSuit *pSuit = static_cast<CPlayer *>(pActor)->GetNanoSuit();
+		if (pSuit && !(pSuit->GetMode() == NANOMODE_STRENGTH && pSuit->GetSuitEnergy() > 0.0f))
+			suitScale = m_spreadparams.no_strength_m;
+	}
+
 	IZoomMode *pZoomMode= m_pWeapon->GetZoomMode(m_pWeapon->GetCurrentZoomMode());
 	if (!pZoomMode)
-		return (speedSpread+rotationSpread+m_spread)*stanceScale;
+		return (speedSpread+rotationSpread+m_spread)*stanceScale*suitScale;
 
-	return pZoomMode->GetRecoilScale()*(speedSpread+rotationSpread+m_spread)*stanceScale;
+	return pZoomMode->GetRecoilScale()*(speedSpread+rotationSpread+m_spread)*stanceScale*suitScale;
 	
 	//return (speedSpread+m_spread)*stanceScale;
 }
@@ -2822,6 +2877,207 @@ void CSingle::UpdateRecoil(float frameTime)
 }
 
 //------------------------------------------------------------------------
+// CXP_IMM W15 (21.11.2026): the player's hand weapon with a magazine does not reload by itself. An empty magazine gives a dry
+// click. g_cxpAutoReload: 2 = the next press of the trigger reloads, 0 = only R, 1 = as in vanilla. Bots, vehicles, mounted
+// guns and single-shot weapons (LAW, grenade launcher, Gauss) keep the vanilla behaviour.
+bool CSingle::CXPManualReload() const
+{
+	if (g_pGameCVars->g_cxpAutoReload == 1 || gEnv->bMultiplayer || GetClipSize() <= 1)
+		return false;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
+	return pActor && pActor->IsClient() && !pActor->GetLinkedVehicle() && !m_pWeapon->IsMounted();
+}
+
+//------------------------------------------------------------------------
+void CSingle::CXPEmptyTrigger(bool freshPress)
+{
+	if (m_reloading || m_reloadPending || m_pWeapon->IsBusy())
+		return;
+
+	const char *className = m_pWeapon->GetEntity()->GetClass()->GetName();
+	if (m_cxpDryClicked)
+	{
+		// One click per press. The game also replays a held trigger as a new press (CWeapon::ForcePendingActions),
+		// so the next press counts only if the trigger was really let go after the click.
+		if (!freshPress || !m_pWeapon->CXPTriggerReleased())
+			return;
+
+		if (g_pGameCVars->g_cxpAutoReload == 2 && CanReload())
+		{
+			m_cxpDryClicked = false;
+			CryLogAlways("[CXP_IMM] W15 %s: reload by the next press of the trigger", className);
+			m_pWeapon->Reload();
+			return;
+		}
+	}
+
+	m_cxpDryClicked = true;
+	m_pWeapon->CXPSetTriggerReleased(false);
+	m_pWeapon->PlayAction(m_actions.empty_clip);
+	CryLogAlways("[CXP_IMM] W15 %s: dry click", className);
+}
+
+//------------------------------------------------------------------------
+void CSingle::CXPOnShot()
+{
+	m_cxpDryClicked = false;
+
+	const float now = gEnv->pTimer->GetCurrTime();
+	if (now - m_cxpLastShotTime > 1.2f)
+		m_cxpBurstShots = 0;
+	m_cxpLastShotTime = now;
+	if (m_cxpBurstShots < 1000)
+		++m_cxpBurstShots;
+}
+
+//------------------------------------------------------------------------
+// CXP_IMM W26: only the player's own weapon, only after a real burst; the Gauss has no powder to smoke
+bool CSingle::CXPBarrelHot(int id)
+{
+	if (!g_pGameCVars->cl_cxpMuzzleSmoke || gEnv->bMultiplayer || m_muzzlesmokeice.helper[id].empty())
+		return false;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
+	if (!pActor || !pActor->IsClient() || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
+		return false;
+	const char *className = m_pWeapon->GetEntity()->GetClass()->GetName();
+	if (!strcmp(className, "GaussRifle"))
+		return false;
+
+	const int needed = m_fireparams.rate >= 300 ? max(1, g_pGameCVars->cl_cxpMuzzleSmokeShots) : 2;
+	if (m_cxpBurstShots < needed)
+		return false;
+
+	CryLogAlways("[CXP_IMM] W26 %s: smoke from the barrel after %d rounds", className, m_cxpBurstShots);
+	m_cxpBurstShots = 0;
+	return true;
+}
+
+//------------------------------------------------------------------------
+// CXP_IMM W17: the sound of a casing reaching the ground
+struct CXPCasingSoundAction
+{
+	Vec3 pos;
+	Vec3 normal;
+	TMFXEffectId effectId;
+
+	void execute(CItem *)
+	{
+		SMFXRunTimeEffectParams params;
+		params.pos = pos;
+		params.normal = normal;
+		params.soundSemantic = eSoundSemantic_Physics_Collision;
+		gEnv->pGame->GetIGameFramework()->GetIMaterialEffects()->ExecuteEffect(effectId, params);
+	}
+};
+
+// The material table also holds bullet hits and generic collisions: take only the casing effects of this size
+static bool CXPIsCasingEffect(IMaterialEffects *pMFX, TMFXEffectId effectId, const char *size)
+{
+	static const char *const s_ground[] = { "water", "metal_thin", "metal_thick", "metal_grate", "wood_hollow", "wood_solid",
+		"concrete", "gravel", "ice", "grass", "mud", "dirt", "default" };
+	if (effectId == InvalidEffectId)
+		return false;
+	for (int i = 0; i < sizeof(s_ground) / sizeof(s_ground[0]); ++i)
+	{
+		char name[48];
+		_snprintf(name, sizeof(name), "%s_shell_%s", size, s_ground[i]);
+		name[sizeof(name) - 1] = 0;
+		if (pMFX->GetEffectIdByName("collisions", name) == effectId)
+			return true;
+	}
+	return false;
+}
+
+//------------------------------------------------------------------------
+// CXP_IMM W17 (21.11.2026): the casing particles have no surface type (except the shotgun's) and fall silently. The game's
+// sounds of casings on every material are there, so the sound is played on the surface under the ejection port when
+// the casing would reach it. Not for every round of a burst. cl_cxpCasingSound: 0 = off, 1 = on, 2 = the shotgun too.
+void CSingle::CXPCasingSound(int id)
+{
+	const int mode = g_pGameCVars->cl_cxpCasingSound;
+	if (!mode || gEnv->bMultiplayer)
+		return;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
+	if (!pActor || !pActor->IsClient() || pActor->GetLinkedVehicle() || m_pWeapon->IsMounted())
+		return;
+
+	string effect(m_reject.effect[id].c_str());
+	effect.MakeLower();
+	const char *casing = 0, *size = 0;
+	if (effect.find("shotgun") != string::npos)
+	{
+		if (mode >= 2)	// its particle has a surface type of its own and may ring by itself
+		{
+			casing = "mat_metal_shell_shotgun";
+			size = "shotgun";
+		}
+	}
+	else if (effect.find("socom") != string::npos || effect.find("smg") != string::npos)
+	{
+		casing = "mat_metal_shell_small";
+		size = "small";
+	}
+	else if (effect.find("scar") != string::npos || effect.find("dsg") != string::npos || effect.find("hurricane") != string::npos)
+	{
+		casing = "mat_metal_shell_large";
+		size = "large";
+	}
+	if (!casing)
+		return;
+
+	const float now = gEnv->pTimer->GetCurrTime();
+	if (now < m_cxpNextCasing)
+		return;
+	m_cxpNextCasing = now + 0.1f + Random() * 0.1f;
+
+	IMovementController *pMC = pActor->GetMovementController();
+	IMaterialEffects *pMFX = gEnv->pGame->GetIGameFramework()->GetIMaterialEffects();
+	ISurfaceType *pCasing = gEnv->p3DEngine->GetMaterialManager()->GetSurfaceTypeManager()->GetSurfaceTypeByName(casing);
+	if (!pMC || !pMFX || !pCasing)
+		return;
+
+	SMovementState info;
+	pMC->GetMovementState(info);
+	const Vec3 side = info.aimDirection.Cross(Vec3(0.0f, 0.0f, 1.0f)).GetNormalizedSafe(Vec3(1.0f, 0.0f, 0.0f));
+
+	IPhysicalEntity *pSkipEnts[10];
+	const int nSkip = GetSkipEntities(m_pWeapon, pSkipEnts, 10);
+	ray_hit hit;
+	if (!gEnv->pPhysicalWorld->RayWorldIntersection(info.weaponPosition + side * 0.5f, Vec3(0.0f, 0.0f, -4.0f),
+		ent_static|ent_terrain|ent_water|ent_rigid|ent_sleeping_rigid, rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1, pSkipEnts, nSkip))
+		return;
+
+	CXPCasingSoundAction action;
+	action.effectId = pMFX->GetEffectId(pCasing->GetId(), hit.surface_idx);
+	if (!CXPIsCasingEffect(pMFX, action.effectId, size))
+		action.effectId = pMFX->GetEffectId((int)hit.surface_idx, pCasing->GetId());
+	if (!CXPIsCasingEffect(pMFX, action.effectId, size))
+	{
+		char name[48];
+		_snprintf(name, sizeof(name), "%s_shell_default", size);
+		name[sizeof(name) - 1] = 0;
+		action.effectId = pMFX->GetEffectIdByName("collisions", name);
+	}
+	if (action.effectId == InvalidEffectId)
+		return;
+	action.pos = hit.pt;
+	action.normal = hit.n;
+
+	// it falls from the weapon: about half a second from the shoulder, less when prone
+	const float delay = clamp(cry_sqrtf(2.0f * hit.dist / 9.81f) + Random() * 0.12f, 0.12f, 0.9f);
+	m_pWeapon->GetScheduler()->TimerAction((uint)(delay * 1000.0f), CSchedulerAction<CXPCasingSoundAction>::Create(action), false);
+
+	static float s_lastLog = -100.0f;
+	if (now - s_lastLog >= 5.0f)
+	{
+		s_lastLog = now;
+		ISurfaceType *pGround = gEnv->p3DEngine->GetMaterialManager()->GetSurfaceType(hit.surface_idx);
+		CryLogAlways("[CXP_IMM] W17 casing sound: %s (%s) on %s in %.2f s", m_pWeapon->GetEntity()->GetClass()->GetName(), size,
+			pGround ? pGround->GetName() : "?", delay);
+	}
+}
+
+//------------------------------------------------------------------------
 void CSingle::ResetRecoil(bool spread)
 {
 	m_recoil = 0.0f;
@@ -2871,6 +3127,9 @@ void CSingle::NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, cons
 
 	int flags = CItem::eIPAF_Default|CItem::eIPAF_NoBlend;
 	flags = PlayActionSAFlags(flags);
+	// CXP_WPN_04: второй звук выстрела (<actions> fire_layer), до основного действия
+	if (!m_actions.fire_layer.empty())
+		m_pWeapon->PlayAction(m_actions.fire_layer, 0, false, flags & ~(CItem::eIPAF_Animation|CItem::eIPAF_Effect));
 	m_pWeapon->PlayAction(action, 0, false, flags);
 
 	CProjectile *pAmmo = m_pWeapon->SpawnAmmo(ammo, true);
@@ -3025,6 +3284,12 @@ void CSingle::RecoilImpulse(const Vec3& firingPos, const Vec3& firingDir)
 void CSingle::CheckNearMisses(const Vec3 &probableHit, const Vec3 &pos, const Vec3 &dir, float range, float radius)
 {
 	FUNCTION_PROFILER( GetISystem(), PROFILE_GAME );
+
+	// CXP: страх солдат, мимо которых пролетела пуля (на сервере)
+	if (gEnv->bServer && m_pWeapon->GetOwnerId())
+		CXPAIFear::OnBulletPassed(m_pWeapon->GetOwnerId(), pos, dir, probableHit, (float)m_fireparams.damage);
+	if (gEnv->bServer && m_pWeapon->GetOwnerId())
+		CXPAIFear::OnShotFired(m_pWeapon->GetOwnerId());	// CXP: журнал поведения солдат (g_cxpAIDebugLog)
 
 	if (!gEnv->pAISystem)
 		return;

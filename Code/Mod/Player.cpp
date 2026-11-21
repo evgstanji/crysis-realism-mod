@@ -189,6 +189,13 @@ CPlayer::CPlayer()
 
 	m_lastRequestedVelocity.Set(0,0,0);
 	m_cxpFreeAim.Set(0,0,0);	// CXP: свободный прицел
+	m_cxpRecoilHands.Set(0,0,0);	// CXP_IMM W08
+	m_cxpRecoilShare = 0.0f;
+	m_cxpRecoilLimit = 0.0f;
+	m_cxpReadyOffset.Set(0,0,0);	// CXP_IMM W01, W02
+	m_cxpReadyYaw = 0.0f;
+	m_cxpReadyPitch = 0.0f;
+	m_cxpReadyHold = 0.0f;
 	m_cxpFreeAimTarget.Set(0,0,0);
 	m_cxpFreeAimVel.Set(0,0,0);
 	m_cxpFreeAimWeaponId = 0;
@@ -1776,11 +1783,116 @@ void CPlayer::UpdateView(SViewParams &viewParams)
 		g_pGame->GetIGameFramework()->GetNetContext()->ChangedFov( GetEntityId(), viewParams.fov );
 }
 
+//------------------------------------------------------------------------
+// CXP_IMM W01, W02 (21.11.2026): low ready. Without the sights the weapon is held lower and closer to the centre, so the
+// barrel itself shows where it points; on a shot it comes up to the shoulder and goes back down after cl_cxpReadyHold. Only the
+// drawn weapon moves: the camera and the direction of the bullet do not change, and a pure shift keeps the barrel parallel to
+// the line of fire. The sights take the shift to zero. The hold comes from the weapon's own "pose" in its XML:
+//  rifle (the TAC gun too) - the common shift;
+//  pistol - two hands on the centre line of the body, and it stays on that line when it is pressed out to fire;
+//  mg - carried at the hip, moves to the centre less;
+//  rocket (LAW) and everything else - shouldered or not a firearm, stays as the animation holds it.
+void CPlayer::CXPUpdateReadyPose(const SViewParams &viewParams, Quat &readyTurn)
+{
+	const float dt = gEnv->pTimer->GetFrameTime();
+	Vec3 target(0.0f, 0.0f, 0.0f);	// right, forward, up
+	float targetYaw = 0.0f, targetPitch = 0.0f;
+	bool zooming = false, inSights = false;
+
+	CItem *pItem = GetItem(GetInventory()->GetCurrentItem());
+	CWeapon *pWeapon = pItem ? static_cast<CWeapon *>(pItem->GetIWeapon()) : 0;
+	if (pWeapon)
+	{
+		if (pWeapon->IsFiring() || m_viewAnglesOffset.x != 0.0f || m_viewAnglesOffset.z != 0.0f)
+		{
+			if (m_cxpReadyHold <= 0.0f && g_pGameCVars->cl_cxpReadyPose != 0 && IsClient())
+			{
+				static float s_lastRaiseLog = -100.0f;
+				const float now = gEnv->pTimer->GetCurrTime();
+				if (now - s_lastRaiseLog >= 5.0f)
+				{
+					s_lastRaiseLog = now;
+					CryLogAlways("[CXP_IMM] W02 weapon comes up to fire: %s", pItem->GetEntity()->GetClass()->GetName());
+				}
+			}
+			m_cxpReadyHold = max(0.001f, g_pGameCVars->cl_cxpReadyHold);
+		}
+		else
+			m_cxpReadyHold = max(0.0f, m_cxpReadyHold - dt);
+		zooming = pWeapon->IsZooming();
+		inSights = pWeapon->IsZoomed() && !zooming;
+	}
+
+	if (pWeapon && !zooming && !inSights && g_pGameCVars->cl_cxpReadyPose != 0 && !gEnv->bMultiplayer && IsClient() && !IsThirdPerson()
+		&& GetHealth() > 0 && !m_linkStats.linkID && !m_stats.mountedWeaponID && m_stats.forceLookVector.len2() <= 0.001f
+		&& !pItem->IsModifying() && !pItem->IsMounted())
+	{
+		const char *pose = pItem->GetParams().pose.c_str();
+		const char *className = pItem->GetEntity()->GetClass()->GetName();
+		const bool pistol = !strcmp(pose, "pistol") && strcmp(className, "Golfclub") != 0;
+		const bool mg = !strcmp(pose, "mg");
+		const bool hasPose = pistol || mg || !strcmp(pose, "rifle");
+
+		float right = g_pGameCVars->cl_cxpReadyRight, up = g_pGameCVars->cl_cxpReadyUp, front = g_pGameCVars->cl_cxpReadyFront;
+		if (pistol)
+		{
+			right = g_pGameCVars->cl_cxpReadyPistolRight;
+			up = g_pGameCVars->cl_cxpReadyPistolUp;
+			front = g_pGameCVars->cl_cxpReadyPistolFront;
+		}
+		else if (mg)
+			right *= 0.4f;
+
+		static EntityId s_loggedWeapon = 0;
+		if (pItem->GetEntityId() != s_loggedWeapon)
+		{
+			s_loggedWeapon = pItem->GetEntityId();
+			if (hasPose)
+				CryLogAlways("[CXP_IMM] W01 ready pose: %s (%s), right %.3f, up %.3f, front %.3f", className, pose, right, up, front);
+			else
+				CryLogAlways("[CXP_IMM] W01 no ready pose: %s (%s) stays as the animation holds it", className, pose);
+		}
+
+		if (hasPose)
+		{
+			const float raise = m_cxpReadyHold > 0.0f ? clamp(g_pGameCVars->cl_cxpReadyFire, 0.0f, 1.0f) : 1.0f;
+			target.Set(right * (pistol ? 1.0f : raise), front * raise, up * raise);
+			targetYaw = g_pGameCVars->cl_cxpReadyYaw * raise;
+			targetPitch = g_pGameCVars->cl_cxpReadyPitch * raise;
+		}
+	}
+
+	if (inSights)
+	{
+		// the sights must sit exactly where the animation puts them
+		m_cxpReadyOffset.Set(0.0f, 0.0f, 0.0f);
+		m_cxpReadyYaw = 0.0f;
+		m_cxpReadyPitch = 0.0f;
+	}
+	else if (dt > 0.0f)
+	{
+		// up to the shoulder or into the sights fast, back down slowly
+		const float tau = target.len2() < m_cxpReadyOffset.len2() ? (zooming ? 0.05f : 0.08f) : 0.35f;
+		const float k = 1.0f - (float)exp(-dt / tau);
+		m_cxpReadyOffset += (target - m_cxpReadyOffset) * k;
+		m_cxpReadyYaw += (targetYaw - m_cxpReadyYaw) * k;
+		m_cxpReadyPitch += (targetPitch - m_cxpReadyPitch) * k;
+	}
+
+	m_stats.FPWeaponPos += viewParams.rotation * m_cxpReadyOffset;
+	if (m_cxpReadyYaw != 0.0f || m_cxpReadyPitch != 0.0f)
+		readyTurn = Quat::CreateRotationZ(DEG2RAD(-m_cxpReadyYaw)) * Quat::CreateRotationX(DEG2RAD(m_cxpReadyPitch));
+}
+
 void CPlayer::PostUpdateView(SViewParams &viewParams)
 {
 
 	Vec3 shakeVec(viewParams.currentShakeShift*0.85f);
 	m_stats.FPWeaponPos = viewParams.position + m_stats.FPWeaponPosOffset + shakeVec;;
+
+	// CXP_IMM W01, W02: low ready and raising the weapon to fire
+	Quat readyTurn(IDENTITY);
+	CXPUpdateReadyPose(viewParams, readyTurn);
 
 	// CXP: свободный прицел. Окончательный угол модели оружия задаётся здесь (CPlayerView его не
 	// меняет): оружие повёрнуто относительно камеры на m_cxpFreeAim - влево/вправо, затем вверх/вниз.
@@ -1788,7 +1900,8 @@ void CPlayer::PostUpdateView(SViewParams &viewParams)
 	// меняет по режимам костюма; поправка k ставит ствол на экране туда, куда летят пули (направление
 	// выстрела повёрнуто на m_cxpFreeAim в CPlayerMovementController).
 	Quat freeAimQuat(IDENTITY);
-	if (m_cxpFreeAim.x != 0.0f || m_cxpFreeAim.z != 0.0f)
+	const Ang3 weaponAim(GetCXPWeaponAim());	// CXP_IMM W08: free aim plus the part of the recoil the hands took
+	if (weaponAim.x != 0.0f || weaponAim.z != 0.0f)
 	{
 		float k = 1.0f;
 		void *pNearFov = gEnv->pRenderer ? gEnv->pRenderer->EF_Query(EFQ_DrawNearFov) : 0;
@@ -1798,11 +1911,11 @@ void CPlayer::PostUpdateView(SViewParams &viewParams)
 			if (nearFov > 0.01f && viewParams.fov > 0.01f)
 				k = cry_tanf(nearFov * 0.5f) / cry_tanf(viewParams.fov * 0.5f);
 		}
-		freeAimQuat = Quat::CreateRotationZ(cry_atanf(cry_tanf(m_cxpFreeAim.z) * k))
-			* Quat::CreateRotationX(cry_atanf(cry_tanf(m_cxpFreeAim.x) * k));
+		freeAimQuat = Quat::CreateRotationZ(cry_atanf(cry_tanf(weaponAim.z) * k))
+			* Quat::CreateRotationX(cry_atanf(cry_tanf(weaponAim.x) * k));
 	}
 
-	Quat wQuat(viewParams.rotation*freeAimQuat*Quat::CreateRotationXYZ(m_stats.FPWeaponAnglesOffset * gf_PI/180.0f));
+	Quat wQuat(viewParams.rotation*freeAimQuat*readyTurn*Quat::CreateRotationXYZ(m_stats.FPWeaponAnglesOffset * gf_PI/180.0f));
 	wQuat *= Quat::CreateSlerp(viewParams.currentShakeQuat,IDENTITY,0.5f);
 	wQuat.Normalize();
 
@@ -3330,6 +3443,13 @@ void CPlayer::Revive( bool fromInit )
 	m_FPWeaponAngleOffset.Set(0,0,0);
 	m_FPWeaponLastDirVec.Set(0,0,0);
 	m_cxpFreeAim.Set(0,0,0);	// CXP: свободный прицел - после оживления оружие по центру
+	m_cxpRecoilHands.Set(0,0,0);	// CXP_IMM W08
+	m_cxpRecoilShare = 0.0f;
+	m_cxpRecoilLimit = 0.0f;
+	m_cxpReadyOffset.Set(0,0,0);	// CXP_IMM W01, W02
+	m_cxpReadyYaw = 0.0f;
+	m_cxpReadyPitch = 0.0f;
+	m_cxpReadyHold = 0.0f;
 	m_cxpFreeAimTarget.Set(0,0,0);
 	m_cxpFreeAimVel.Set(0,0,0);
 	m_cxpFreeAimCamPending.Set(0,0,0);

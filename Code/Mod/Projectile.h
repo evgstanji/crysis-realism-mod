@@ -93,11 +93,32 @@ public:
 	// CXP: осколки. SpawnFragments выпускает их при взрыве (по блоку <fragments> в XML),
 	// SetFragmentParams помечает пулю как осколок и задаёт падение урона,
 	// GetFragmentDamage считает урон осколка по расстоянию от точки взрыва.
-	virtual void SpawnFragments(const Vec3 &pos);
+	virtual void SpawnFragments(const Vec3 &pos, const Vec3 &shotDir, const Vec3 &surfacePos, const Vec3 &surfaceNormal);
+	// CXP_WPN_07: заряд прилип к поверхности - вернуть нормаль от неё наружу. Обычный снаряд ни к чему не прилипает.
+	virtual bool GetFragmentSurfaceNormal(Vec3 &normal) const { return false; }
 	void SetFragmentParams(float damageDropPerMeter, float damageDropMinDistance, bool visualOnly = false);
+	// CXP coop: what a blast gives its fragments. The server fills it from its own projectile (SpawnFragments),
+	// a client from the blast it received (SpawnVisualFragments): the same CXP_FragmentDirections gives both
+	// the shape of the cloud, the real hits are counted by the server.
+	struct SCXPFragBlast
+	{
+		const SAmmoParams *pAmmoParams;
+		Vec3 pos;					// the blast point
+		Vec3 shotDir;				// direction of flight
+		Vec3 surfacePos;			// the impact point (= pos without an impact)
+		Vec3 surfaceNormal;			// the impact normal (zero without an impact)
+		IPhysicalEntity *pHit;		// the body the shell hit (for the "cone" pattern)
+		bool hasStuckNormal;		// a charge stuck to a surface
+		Vec3 stuckNormal;			// ... and the normal away from it
+		EntityId ownerId;
+		EntityId weaponId;
+		EntityId projectileId;		// the exploding projectile (its id in the wall blast)
+		int fmId;
+		bool visualOnly;			// a client's copy: seen and heard, no damage
+	};
 	// CXP coop: the fragments' launch, shared by the server (real ones) and the clients
 	// (visual only: seen and heard, no damage - the server's fragments do it)
-	static int LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos, EntityId ownerId, EntityId weaponId, int fmId, bool visualOnly);
+	static int LaunchFragments(const SCXPFragBlast &blast);
 	static void SpawnVisualFragments(const ExplosionInfo &explosionInfo);
 	bool IsFragment() const { return m_isFragment; }
 	int GetFragmentDamage(const Vec3 &hitPos) const;
@@ -176,6 +197,15 @@ protected:
 	float			m_fragDamageDropMinDistance;
 	// CXP coop: a client's fragment only for the view (no hit is sent)
 	bool			m_fragmentVisualOnly;
+	// CXP_WPN_03: во что попал снаряд (ставит CRocket::HandleEvent перед Explode) -
+	// для осколков "конусом": по этому телу ищется задняя сторона препятствия
+	IPhysicalEntity *m_cxpHitPhysics;
+	float			m_cxpStoppedTime;	// CXP_WPN_05: сколько секунд пуля с destroy_when_stopped не двигается
+	// CXP_WPN_06: модель-трассер пули с hide_model_when_stopped
+	bool			m_cxpModelOffLine;	// пуля остановилась или сошла со своей линии полёта
+	bool			m_cxpModelHidden;	// модель спрятала эта проверка; пуля полетела дальше - модель вернётся
+	bool			m_cxpSpeedSeen;		// физика хоть раз отдала ненулевую скорость, значит, её показаниям можно верить
+	int				m_cxpStillFrames;	// сколько кадров подряд пуля не сдвинулась
   
 	bool      m_firstDropApplied;
 	Vec3			m_initial_pos;

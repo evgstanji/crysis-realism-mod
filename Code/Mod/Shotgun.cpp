@@ -259,6 +259,11 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 	{
 		if ((ammoCount <= 0) && (!m_reloading))
 		{
+			if (CXPManualReload())	// CXP_IMM W15: a dry click instead of the automatic reload
+			{
+				CXPEmptyTrigger(m_cxpTriggerPress);
+				return false;
+			}
 			m_pWeapon->PlayAction(m_actions.empty_clip);
 			//Auto reload
 			m_pWeapon->Reload();
@@ -283,6 +288,8 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 		}
 		return false;
 	}
+
+	CXPOnShot();	// CXP_IMM W15, W26
 
 	// Aim assistance
 	m_pWeapon->AssistAiming();
@@ -395,7 +402,7 @@ bool CShotgun::Shoot(bool resetAnimation, bool autoreload/* =true */, bool noSou
 	if (OutOfAmmo())
 	{
 		m_pWeapon->OnOutOfAmmo(ammo);
-		if (autoreload)
+		if (autoreload && !CXPManualReload())	// CXP_IMM W15
 		{
 			m_pWeapon->GetScheduler()->TimerAction(m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson), CSchedulerAction<ScheduleReload>::Create(m_pWeapon), false);
 		}

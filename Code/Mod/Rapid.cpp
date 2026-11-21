@@ -151,7 +151,10 @@ void CRapid::Update(float frameTime, uint frameId)
 				if (m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 				{
 					SmokeEffect();
-					m_pWeapon->Reload();
+					if (CXPManualReload())	// CXP_IMM W15: the trigger is still held on an empty magazine: one dry click
+						CXPEmptyTrigger(false);
+					else
+						m_pWeapon->Reload();
 				}
 			}
 		}
@@ -162,7 +165,8 @@ void CRapid::Update(float frameTime, uint frameId)
 		if (OutOfAmmo() && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 		{
 			SmokeEffect();
-			m_pWeapon->Reload();
+			if (!CXPManualReload())	// CXP_IMM W15
+				m_pWeapon->Reload();
 		}
 	}
 
@@ -198,6 +202,11 @@ void CRapid::StartFire()
 
 			if(ammoCount<=0)
 			{
+				if (CXPManualReload())	// CXP_IMM W15: a dry click, the next press or R reloads
+				{
+					CXPEmptyTrigger(true);
+					return;
+				}
 				m_pWeapon->PlayAction(m_actions.empty_clip);
 				//Auto reload
 				m_pWeapon->Reload();

@@ -93,6 +93,10 @@ struct SCVars
 	float g_ironSightSpeedScale;
 	// CXP: потолок числа осколков на один взрыв. 0 = без ограничения
 	int   g_fragmentsMaxCount;
+	// CXP_WPN_07: множитель силы разброса осколков (spread в XML): 0 - равномерно, 1 - как в XML
+	float g_cxpFragSpread;
+	// CXP_WPN_07: 1 = при каждом взрыве вывод в консоль: патрон, осколки, области и доля в каждой
+	int   g_cxpFragLog;
 	// CXP: 1 = журнал урона технике - на каждое попадание и взрыв какой узел машины сколько получил
 	int   g_cxpVehicleDamageLog;
 	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
@@ -113,7 +117,85 @@ struct SCVars
 	float cl_cxpFreeAimZoomInertia;		// в прицеле: за сколько секунд мушка подтягивается под глаз (0 - всегда по центру); CXP_Loadout.lua ставит по весу ствола
 	float cl_cxpFreeAimZoomLag;				// в прицеле: насколько мушка может отстать от центра взгляда, градусы без увеличения
 	int   cl_cxpFreeAimDebug;				// 1 = журнал: смена режима с настройками и насколько оружие уходило за край на каждом повороте
+	// CXP_IMM 03 (21.11.2026): weapon feel, _staging\immersion\03_weapon_feel
+	int   cl_cxpRecoilHands;			// W08: 1 = the weapon takes the kick first, the camera the rest; 0 = all in the camera, as before
+	float cl_cxpRecoilHandsShare;		// W08: share of a small kick the weapon takes without the sights, 0..1
+	float cl_cxpRecoilHandsShareZoom;	// W08: the same in the iron sights and the reflex sight
+	float cl_cxpRecoilHandsLimit;		// W08: how far the weapon may go from the centre of the view without the sights, degrees
+	float cl_cxpRecoilHandsLimitZoom;	// W08: the same in the sights, degrees
+	int   g_cxpAutoReload;				// W15: 0 = dry click, only R reloads; 1 = as in vanilla; 2 = dry click, the next trigger press or R reloads
+	int   cl_cxpReadyPose;				// W01: 1 = low ready without the sights, 0 = as in vanilla
+	float cl_cxpReadyRight;				// W01: rifle hold, shift along the camera in metres: to the right (minus = to the centre)
+	float cl_cxpReadyUp;				// W01: up (minus = lower)
+	float cl_cxpReadyFront;				// W01: forward (minus = closer to the body)
+	float cl_cxpReadyPistolRight;		// W01: pistol hold (two hands on the centre line of the body): to the right
+	float cl_cxpReadyPistolUp;			// W01: pistol: up
+	float cl_cxpReadyPistolFront;		// W01: pistol: forward
+	float cl_cxpReadyYaw;				// W01: turn of the muzzle in the ready pose, degrees, plus = to the right
+	float cl_cxpReadyPitch;				// W01: turn of the muzzle in the ready pose, degrees, plus = up
+	float cl_cxpReadyFire;				// W02: how much of the shift is left while firing: 0 = fully at the shoulder, 1 = stays low
+	float cl_cxpReadyHold;				// W02: seconds after the last shot before the weapon goes back down
+	int   cl_cxpCasingSound;			// W17: 0 = off, 1 = rifles, pistol, SMG, Hurricane, 2 = the shotgun too
+	int   cl_cxpMuzzleSmoke;			// W26: 1 = a wisp of smoke from a hot barrel after a burst, 0 = as in vanilla
+	int   cl_cxpMuzzleSmokeShots;		// W26: rounds in a row an automatic weapon must fire for it
 	int   cl_cxpWeightTest;					// проверка A/B веса стволов (читает CXP_Loadout.lua): 1 - одно время рук и мушки, 2 - одна раскачка, 3 - всё, 0 - по весу
+	// CXP: страх солдат ИИ (шаг 3 правок ИИ, CXPAIFear.cpp) - разброс от страха и огонь по площади
+	int   g_cxpAIFear;						// 1 = страх солдат: пули рядом, ранения, гибель товарищей и взрывы расширяют разброс их выстрелов
+	float g_cxpAIFearSpread;				// разброс при страхе 100, градусы (полная ширина); растёт со страхом от нуля
+	float g_cxpAIFearHalfLife;			// за сколько секунд страх спадает вдвое
+	float g_cxpAIAreaFire;					// огонь по площади: до какого радиуса растёт круг вокруг места, где солдат последний раз видел цель, м (0 = выкл.)
+	float g_cxpAIAreaFireGrow;			// как быстро растёт этот круг после потери цели, м/с (начинается с 1 м)
+	int   g_cxpAIFearDebug;				// 1 = над солдатами числа страха и разброса
+	float g_cxpAIFearHide;					// укрытие от страха: при таком страхе солдат бежит в укрытие и ложится, назад в бой - ниже половины (0 = выкл.)
+	float g_cxpAIFearUnseen;				// во сколько раз сильнее пугают пули и ранения от стрелка, которого солдат не видит
+	int   g_cxpAIFearSupport;
+	int   g_cxpAIDebugLog;
+	int   g_cxpAIFlank;						// 1 = обход: 5 с бил по месту, где цели не видно, - перебежка левее или правее цели					// 1 = журнал поведения солдат ближе 80 м: цель, огонь, решения, бег, поза ([CXP_AI_T])				// 1 = свои рядом (солдаты, нанокостюмы, живая техника) смягчают косвенный страх
+	float g_cxpAIAimError;					// CXP_AI_7: ошибка прицела ИИ в градусах (полная ширина); 0 = только промах Crytek в метрах
+	float g_cxpAICloseAim;					// CXP_AI_7: ближе этого (м) ИИ целит прямо в корпус видимой цели; 0 = выключено
+	int   g_cxpAISnapFire;					// CXP_AI_7: 1 = солдат, видящий врага ближе 25 м, сразу открывает огонь
+	int   g_cxpAIHunt;						// CXP_AI_7: 1 = солдат, потерявший цель и стоящий на месте, идёт её искать
+	float g_cxpAIFearPanic;					// CXP_AI_8: с такого страха паника: бежит в укрытие или падает и не высовывается; 0 = выключено
+	int   g_cxpAIRadio;						// CXP_AI_8: 1 = кто видит цель дольше 1,5 с, передаёт её место ближайшим своим
+	float g_cxpAIRadioDist;					// CXP_AI_8: радиус этой связи, м
+	float g_cxpAICloseFire;					// CXP_AI_8: ближе этого (м) режим прямого огня Crytek; 0 = выключено
+	int   g_cxpCorpseNoCollide;				// CXP_AI_8: 1 = лёгший труп не сталкивается с живыми
+	float g_cxpAICoverFireMax;				// CXP_AI_9: столько секунд ИИ стреляет по месту, где цели не видит; 0 = без ограничения
+	int   g_cxpAIGrenadeDodge;				// CXP_AI_9: 1 = солдат с гранатой игрока в 10 м на виду бросает всё и бежит
+
+	// CXP_VEH (21.11.2026): vehicles - driving, tank aim, zoom, armour (_staging\vehicles\02_pack_02-19)
+	int   g_cxpVehPlayerTweaks;			// 1 = the "player" tweak group of land vehicles applies (XML driving items 01, 03-07, 10, 11); 0 = vanilla handling, on the next entry
+	int   g_cxpVehDriveLog;					// 1 = [CXP_VEH] drive line in Game.log when a player takes the wheel
+	int   cl_cxpTankAim;						// 1 = the turret catches up with the look (US_tank, Asian_tank, driver seat)
+	float cl_cxpTankAimYawSpeed;		// turret, deg/s
+	float cl_cxpTankAimYawAccel;		// turret, deg/s^2
+	float cl_cxpTankAimPitchSpeed;	// gun, deg/s
+	float cl_cxpTankAimPitchAccel;	// gun, deg/s^2
+	int   cl_cxpTankAimStab;				// 1 = the look holds its direction in the world (stabiliser), 0 = turns with the hull
+	float cl_cxpTankAimEyeUp;				// 1st person camera above the turret centre, m (0 = vanilla gun sight place)
+	float cl_cxpTankAim3pDist;			// 3rd person camera distance, m (mouse wheel changes it 5..20)
+	int   cl_cxpTankAimMarker;			// 1 = "+" where the barrel points
+	int   cl_cxpVehicleZoom;				// 1 = zoom in vehicles: weapon zoom of a seat, mouse wheel 1x/2.5x/5x with the tank aim (only narrows)
+	int   g_cxpVehicleArmor;				// vehicle armour: 0 off, 1 log only, 2 apply (CXP_VehicleArmor.xml)
+	// CXP_VEH 22-25 (21.11.2026, _staging\vehicles\03_heavy_tank)
+	float g_cxpTankPivotRate;				// player turning a tank on the spot: top yaw rate, deg/s (0 = vanilla)
+	float g_cxpTankPivotAccel;			// how fast that rate is reached, deg/s^2
+	float g_cxpTankReverseSpeed;		// player in reverse: normal axle friction up to this speed, m/s (0 = vanilla)
+	int   cl_cxpTankHideSight;			// 1 = with the tank aim the old big sight of the tank is not drawn
+	// CXP_VEH 31-34 (21.11.2026, _staging\vehicles\04_armor_crew)
+	int   g_cxpVehiclePlates;				// 1 = tank armour by real plates from the models, 0 = the old box
+	int   g_cxpVehicleCrew;					// 0 off, 1 = a Gauss round that pierces kills the crew and leaves the vehicle whole, 2 = the tank shell too
+	float g_cxpVehicleCrewThin;			// share of the fragments through the thin sheet of an unarmoured vehicle, when the line misses the engine (1 = all)
+	float g_cxpVehicleCrewDrop;			// inside a vehicle a fragment loses damage this many times sooner: the engine block and the walls catch it (1 = open cone)
+	int   g_cxpVehicleFire;					// CXP_VEH 36: 1 = fuel tanks burn, fire spreads, the ammo rack blows up; 0 = fuel tanks as in vanilla
+	int   g_cxpVehicleOut;					// CXP_VEH 39: 1 = a vehicle whose crew is dead or gone, or whose engine burns, counts as destroyed for the missions
+	int   g_cxpVehicleFireStages;		// CXP_VEH 40: 1 = the fire grows: outer tank, inner tanks, ammunition
+	int   g_cxpVehicleCookoff;			// CXP_VEH 41: 1 = the ammunition burns or blows up; 0 = a hit on the rack blows it up at once
+	int   g_cxpVehicleToss;					// CXP_VEH 43: 1 = the blast of the ammunition throws the turret up
+	int   g_cxpVehiclePanels;				// CXP_VEH 44: 1 = US_tank: the rack goes out through the blow-out panels
+	int   g_cxpTankAIAim;						// 1 = bots in vehicles aim the cannon at the hull of a vehicle
+	float g_cxpTankAIError;					// their error, degrees of full width
+	int   cl_cxpTankDeathCam;				// 1 = the driver died in the tank: the camera stays, the old sight stays hidden
 
 	int   sv_votingTimeout;
   int   sv_votingCooldown;
@@ -395,6 +477,13 @@ struct SCVars
 	int		hud_showBigVehicleReload;
 	float hud_binocsScanningDelay;
 	float hud_binocsScanningWidth;
+	// CXP_IMM (21.11.2026), _staging\immersion\02_hud_pack
+	int   hud_cxpMapFix;				// CXP_IMM 14: 1 = the M map and the binocular rangefinder work without the emptied radar Flash
+	int   hud_cxpMapEnemies;			// CXP_IMM 06: 0 = no enemy positions on the M map, 1 = as in vanilla
+	int   hud_cxpBinocularScan;			// CXP_IMM 05: 0 = zoom and rangefinder only, 1 = one-colour outline of what is in clear view, 2 = as in vanilla
+	int   hud_cxpTutorialHints;			// CXP_IMM 03: 0 = no tutorial hints and no "lower the difficulty" hint, 1 = as in vanilla
+	int   hud_cxpAmmoPickupInfo;		// CXP_IMM 04: 0 = no "+30 rounds" popup, 1 = as in vanilla
+	int   hud_cxpVehicleMarks;			// CXP_IMM 08: 0 = no target beep and outline, hit mark or damage arcs in vehicles, 1 = as in vanilla
 	//new crosshair spread code (Julien)
 	float hud_fAlternateCrosshairSpreadCrouch;
 	float hud_fAlternateCrosshairSpreadNeutral;

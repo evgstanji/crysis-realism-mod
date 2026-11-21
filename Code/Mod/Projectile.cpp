@@ -24,6 +24,7 @@ History:
 #include <ISound.h>
 #include <IItemSystem.h>
 #include <IAgent.h>
+#include "IVehicleSystem.h"	// CXP_WPN_04: удар за стеной не запускается для техники
 #include "ItemParamReader.h"
 #include "GameRules.h"
 #include "Environment/BattleDust.h"
@@ -44,6 +45,12 @@ CProjectile::CProjectile()
 	m_fragDamageDropPerMeter(0.0f),
 	m_fragDamageDropMinDistance(0.0f),
 	m_fragmentVisualOnly(false),
+	m_cxpHitPhysics(0),
+	m_cxpStoppedTime(0.0f),
+	m_cxpModelOffLine(false),
+	m_cxpModelHidden(false),
+	m_cxpSpeedSeen(false),
+	m_cxpStillFrames(0),
 	m_remote(false),
 	m_totalLifetime(0.0f),
 	m_scaledEffectval(0.0f),
@@ -417,6 +424,73 @@ void CProjectile::Update(SEntityUpdateContext &ctx, int updateSlot)
 	if (m_trailSoundId==INVALID_SOUNDID)
 		TrailSound(true);
 
+	// CXP_WPN_06: модель-трассер видна, только пока пуля летит по своей линии. Остановившись о поверхность,
+	// пуля ещё живёт, её модель остаётся на месте удара, и длинный трассер выглядит лучом поперёк выстрела.
+	if (m_pAmmoParams->hideModelWhenStopped && m_pPhysicalEntity && m_pPhysicalEntity->GetType() == PE_PARTICLE)
+	{
+		m_cxpStillFrames = ((pos - m_last).len2() < 0.0001f) ? m_cxpStillFrames + 1 : 0;
+
+		const char *offReason = 0;
+		pe_params_particle particle;
+		if (m_pPhysicalEntity->GetParams(&particle))
+		{
+			if (particle.velocity >= 1.0f)
+				m_cxpSpeedSeen = true;
+			if ((m_cxpSpeedSeen && particle.velocity < 1.0f) || m_cxpStillFrames >= 2)
+				offReason = "stopped";
+			else if (particle.heading.len2() > 0.5f && m_initial_dir.len2() > 0.5f && particle.heading.Dot(m_initial_dir) < 0.85f)
+				offReason = "deflected";	// разворот больше чем на 30 градусов
+		}
+		else if (m_cxpStillFrames >= 2)
+			offReason = "stopped";
+		m_cxpModelOffLine = (offReason != 0);
+
+		const uint32 slotFlags = GetEntity()->GetSlotFlags(0);
+		if (m_cxpModelOffLine && (slotFlags & ENTITY_SLOT_RENDER))
+		{
+			GetEntity()->SetSlotFlags(0, slotFlags & (~ENTITY_SLOT_RENDER));
+			m_cxpModelHidden = true;
+			static int s_cxpHideLogged = 0;	// несколько строк за запуск, для проверки в игре
+			if (s_cxpHideLogged < 8)
+			{
+				++s_cxpHideLogged;
+				CryLogAlways("[CXP_WPN] %s: tracer hidden (%s) after %.2f s, %.0f m from the muzzle",
+					GetEntity()->GetClass()->GetName(), offReason, m_totalLifetime, (pos - m_initial_pos).len());
+			}
+		}
+		else if (!m_cxpModelOffLine && m_cxpModelHidden)
+		{
+			GetEntity()->SetSlotFlags(0, slotFlags | ENTITY_SLOT_RENDER);
+			m_cxpModelHidden = false;
+		}
+	}
+
+	// CXP_WPN_04, 05: пуля с destroy_when_stopped, которую физика остановила без события столкновения,
+	// иначе висела бы в воздухе со своей моделью до конца lifetime. "Стоит" - значит 0,15 с подряд не
+	// сдвинулась. Скорости из физики здесь не верим: если движок не отдаёт её для пули-частицы, летящая
+	// пуля выглядела бы стоящей и исчезала через 0,05 с. По одному кадру тоже нельзя: при фиксированном
+	// шаге физики (кооп) бывают кадры без шага.
+	if (m_pAmmoParams->destroyWhenStopped && m_totalLifetime > 0.05f)
+	{
+		if ((pos - m_last).len2() < 0.0001f)
+			m_cxpStoppedTime += ctx.fFrameTime;
+		else
+			m_cxpStoppedTime = 0.0f;
+
+		if (m_cxpStoppedTime >= 0.15f)
+		{
+			static int s_cxpStopLogged = 0;
+			if (s_cxpStopLogged < 5)
+			{
+				++s_cxpStopLogged;
+				CryLogAlways("[CXP_WPN] %s: stopped without a collision after %.2f s, %.0f m from the muzzle - removed",
+					GetEntity()->GetClass()->GetName(), m_totalLifetime, (pos - m_initial_pos).len());
+			}
+			Destroy();
+			return;
+		}
+	}
+
 	m_totalLifetime += ctx.fFrameTime;
 	m_last = pos;
 }
@@ -481,7 +555,11 @@ void CProjectile::ProcessEvent(SEntityEvent &event)
 			switch(event.nParam[0])
 			{
 			case ePTIMER_SHOWTIME:
-				GetEntity()->SetSlotFlags(0, GetEntity()->GetSlotFlags(0)|ENTITY_SLOT_RENDER);
+				// CXP_WPN_06: пуля уже остановилась - модель не показываем, вернётся, если полетит дальше
+				if (m_cxpModelOffLine)
+					m_cxpModelHidden = true;
+				else
+					GetEntity()->SetSlotFlags(0, GetEntity()->GetSlotFlags(0)|ENTITY_SLOT_RENDER);
 				break;
 			case ePTIMER_LIFETIME:
 				if(m_pAmmoParams->quietRemoval)	// claymores don't explode when they timeout
@@ -507,6 +585,15 @@ void CProjectile::LoadGeometry()
 	{
 		GetEntity()->SetStatObj(m_pAmmoParams->fpGeometry, 0, false);
 		GetEntity()->SetSlotLocalTM(0, m_pAmmoParams->fpLocalTM);
+
+		// CXP_WPN_05: <params> view_dist_ratio - трассер виден издалека, иначе движок прячет маленькую модель
+		if (m_pAmmoParams->viewDistRatio > 0)
+		{
+			IEntityRenderProxy *pRenderProxy = (IEntityRenderProxy *)GetEntity()->GetProxy(ENTITY_PROXY_RENDER);
+			IRenderNode *pRenderNode = pRenderProxy ? pRenderProxy->GetRenderNode() : 0;
+			if (pRenderNode)
+				pRenderNode->SetViewDistRatio(m_pAmmoParams->viewDistRatio);
+		}
 	}
 }
 
@@ -685,6 +772,10 @@ void CProjectile::Destroy()
 {
 	m_destroying=true;
 
+	// CXP_WPN_06: сущность удаляется не сразу, и до этого модель не должна быть видна в точке удара
+	if (m_pAmmoParams && m_pAmmoParams->hideModelWhenStopped)
+		GetEntity()->SetSlotFlags(0, GetEntity()->GetSlotFlags(0) & (~ENTITY_SLOT_RENDER));
+
 	if ((GetEntity()->GetFlags()&ENTITY_FLAG_CLIENT_ONLY) || gEnv->bServer)
 		gEnv->pEntitySystem->RemoveEntity(GetEntity()->GetId());
 
@@ -767,7 +858,12 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 			maxRadius = m_pAmmoParams->pFlashbang->maxRadius;
 		}
 
-		ExplosionInfo explosionInfo(m_ownerId, GetEntityId(), m_damage, epos, dir, minRadius, maxRadius, pExplosionParams->minPhysRadius, pExplosionParams->maxPhysRadius, 0.0f, pExplosionParams->pressure, pExplosionParams->holeSize, pGameRules->GetHitTypeId(pExplosionParams->type.c_str()));
+		// CXP_WPN_04: у снаряда с осколками "конусом" эффект удара смотрит от стены (по нормали), а не в неё
+		Vec3 explosionDir = dir;
+		if (impact && normal.len2()>0 && m_pAmmoParams->pFragments && m_pAmmoParams->pFragments->cone)
+			explosionDir = normal;
+
+		ExplosionInfo explosionInfo(m_ownerId, GetEntityId(), m_damage, epos, explosionDir, minRadius, maxRadius, pExplosionParams->minPhysRadius, pExplosionParams->maxPhysRadius, 0.0f, pExplosionParams->pressure, pExplosionParams->holeSize, pGameRules->GetHitTypeId(pExplosionParams->type.c_str()));
 		if(m_pAmmoParams->pFlashbang)
 			explosionInfo.SetEffect(pExplosionParams->effectName, pExplosionParams->effectScale, pExplosionParams->maxblurdist, m_pAmmoParams->pFlashbang->blindAmount, m_pAmmoParams->pFlashbang->flashbangBaseTime);
 		else
@@ -782,7 +878,7 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 			pGameRules->ServerExplosion(explosionInfo);
 
 			// CXP: осколки - сразу после самого взрыва, из той же точки
-			SpawnFragments(epos);
+			SpawnFragments(epos, dir, impact ? pos : epos, impact ? normal : Vec3(ZERO));	// CXP_WPN_03: направление выстрела и точка удара - для "конуса"; CXP_WPN_07: нормаль преграды - для формы разлёта
 
 			// add battle dust as well
 			CBattleDust* pBD = pGameRules->GetBattleDust();
@@ -800,36 +896,6 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 
 	if (destroy)
 		Destroy();
-}
-
-//------------------------------------------------------------------------
-// CXP: осколки при взрыве. Выпускает count пуль-осколков из точки взрыва во все
-// стороны - равномерно по сфере, 360 градусов и по горизонтали, и по вертикали.
-// Настройки берутся из блока <fragments> в XML взрывающегося патрона, потолок
-// количества - cvar g_fragmentsMaxCount (0 = без ограничения).
-// Сделано по образцу дроби дробовика (CShotgun::Shoot): SpawnAmmo -> SetParams -> Launch.
-void CProjectile::SpawnFragments(const Vec3 &pos)
-{
-	// CXP coop: the real fragments come only from the server's projectile (Explode);
-	// a client sees its own visual copy from CGameRules::ClientExplosion
-	LaunchFragments(m_pAmmoParams, pos, m_ownerId, m_weaponId, m_fmId, false);
-}
-
-//------------------------------------------------------------------------
-// CXP coop: a client of a network game gets the blast through ClientExplosion
-// (effect_class = the exploding ammo's class) and launches the same fragments
-// from its <fragments> block, only for the view: no hit is sent from them
-// (CBullet::HandleEvent), the server's fragments do the damage once. Their
-// directions are random, as the server's are: the same cloud, not the same bullets.
-void CProjectile::SpawnVisualFragments(const ExplosionInfo &explosionInfo)
-{
-	if (explosionInfo.effect_class.empty())
-		return;
-	IEntityClass *pClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(explosionInfo.effect_class.c_str());
-	const SAmmoParams *pAmmoParams = pClass ? g_pGame->GetWeaponSystem()->GetAmmoParams(pClass) : 0;
-	if (!pAmmoParams || !pAmmoParams->pFragments)
-		return;
-	LaunchFragments(pAmmoParams, explosionInfo.pos, explosionInfo.shooterId, explosionInfo.weaponId, 0, true);
 }
 
 //------------------------------------------------------------------------
@@ -854,44 +920,365 @@ static bool CXP_FragmentGroundBelow(const Vec3 &pos, float height)
 }
 
 //------------------------------------------------------------------------
-// CXP: направление одного осколка (форма разлёта - SFragmentParams::wall).
-// "sphere": равномерно по всей сфере - высота z берётся равномерно от -1 до 1, угол по
-// горизонтали - от 0 до 360 градусов (если брать случайными оба угла, осколки сгущались бы у полюсов).
-// "wall": граната будто стоит вертикально. Доля wallCaps летит как "sphere" (сюда же верх и низ),
-// остальные - поясом, перпендикулярно стенкам: угол над горизонтом по нормальному закону с
-// разбросом wallSpread градусов. bounce - под взрывом земля: осколки пояса, летящие вниз,
-// отскакивают от неё вверх под тем же углом.
-static Vec3 CXP_FragmentDirection(const SFragmentParams *pFragments, bool bounce)
+// CXP_WPN_07 {
+// ЕДИНСТВЕННЫЙ источник разлёта осколков: выдаёт направления всех осколков одного взрыва.
+// Сила разброса = spread из XML патрона x g_cxpFragSpread: 0 - равномерно; чем больше, тем больше
+// осколков собрано в сгустки и тем эти сгустки реже и уже. Форму даёт сам взрыв (shape):
+// снаряд в полёте - кольцо поперёк оси, у земли это два крыла; пояс гранаты - кольцо вокруг вертикали;
+// заряд без полёта - сгустки где угодно, прилипший C4 - только от поверхности; Гаусс - внутри конуса,
+// а если не пробил - плоским веером вдоль преграды. Скорость снаряда вдоль преграды прибавляется
+// к скорости осколка (carry) и сносит весь разлёт вперёд: быстрый снаряд даёт сноп, медленный - кольцо.
+void CXP_FragmentDirections(const SCXPFragShape &shape, float spread, int count, Vec3 *pDirs, SCXPFragReport *pReport)
 {
-	float angle = Random(0.0f, gf_PI2);
-	if (pFragments->wall && Random() >= pFragments->wallCaps)
+	const float power = max(0.0f, g_pGameCVars->g_cxpFragSpread);
+	const float strength = clamp(spread * power, 0.0f, 1.0f);
+
+	const Vec3 u = shape.axis.GetOrthogonal().normalized();
+	const Vec3 v = shape.axis.Cross(u);
+	const float cosMax = cry_cosf(shape.halfAngle);
+
+	// направление по углу от оси и углу вокруг неё; по компонентам - игра собрана в отладочной DLL, там это заметно быстрее
+	const auto aroundAxis = [&](float cosT, float sinT, float phi)
 	{
-		float elevation = CXP_RandomGaussian() * DEG2RAD(pFragments->wallSpread);
-		elevation = clamp(elevation, -gf_PI * 0.5f, gf_PI * 0.5f);
-		if (bounce && elevation < 0.0f)
-			elevation = -elevation;
-		float c = cry_cosf(elevation);
-		return Vec3(c * cry_cosf(angle), c * cry_sinf(angle), cry_sinf(elevation));
+		const float a = cry_cosf(phi) * sinT;
+		const float b = cry_sinf(phi) * sinT;
+		return Vec3(shape.axis.x * cosT + u.x * a + v.x * b, shape.axis.y * cosT + u.y * a + v.y * b, shape.axis.z * cosT + u.z * a + v.z * b);
+	};
+
+	// равномерно по всей форме: косинус угла от оси равномерен, поэтому у оси и полюсов сгущения нет
+	const auto evenDir = [&]()
+	{
+		const float cosT = 1.0f - Random() * (1.0f - cosMax);
+		return aroundAxis(cosT, cry_sqrtf(max(0.0f, 1.0f - cosT * cosT)), Random(0.0f, gf_PI2));
+	};
+
+	// g_cxpFragSpread 0 - по-настоящему равномерно: выключено и кольцо, и пояс гранаты
+	const bool hasRing = shape.ringWidth > 0.0f && power > 0.0f;
+	const float ringShare = !hasRing ? 0.0f : (shape.ringShare >= 0.0f ? shape.ringShare : strength);
+	const bool hasCarry = power > 0.0f && shape.carry.len2() > 0.0f;
+
+	// сгустки выбираются один раз на взрыв: чем сильнее разброс, тем их меньше и тем они уже
+	const int regions = (strength > 0.0f) ? min((int)SFragmentParams::eMaxRegions, (int)(9.5f - 5.0f * strength)) : 0;
+	const float baseWidth = DEG2RAD(28.0f - 16.0f * strength);
+	float upTo[SFragmentParams::eMaxRegions];
+	float width[SFragmentParams::eMaxRegions];
+	float azimuth[SFragmentParams::eMaxRegions];
+	Vec3 center[SFragmentParams::eMaxRegions];
+	Vec3 centerU[SFragmentParams::eMaxRegions];
+	Vec3 centerV[SFragmentParams::eMaxRegions];
+	int hits[SFragmentParams::eMaxRegions];
+	float totalWeight = 0.0f;
+	for (int r = 0; r < regions; ++r)
+	{
+		totalWeight += max(0.3f, 1.0f + 0.5f * CXP_RandomGaussian());
+		upTo[r] = totalWeight;
+		width[r] = baseWidth * Random(0.7f, 1.3f);
+		azimuth[r] = Random(0.0f, gf_PI2);
+		center[r] = evenDir();
+		centerU[r] = center[r].GetOrthogonal().normalized();
+		centerV[r] = center[r].Cross(centerU[r]);
+		hits[r] = 0;
 	}
-	float z = Random(-1.0f, 1.0f);
-	float r = cry_sqrtf(max(0.0f, 1.0f - z * z));
-	return Vec3(r * cry_cosf(angle), r * cry_sinf(angle), z);
+
+	const float clusterShare = hasRing ? ringShare * strength : strength;
+	int ringCount = 0;
+	int evenCount = 0;
+	for (int i = 0; i < count; ++i)
+	{
+		// одно случайное число решает всё: в кольце ли осколок, в сгустке ли и в каком
+		const float roll = Random();
+		const bool inRing = hasRing && roll < ringShare;
+		int region = -1;
+		if (regions > 0 && roll < clusterShare)
+		{
+			const float pick = roll / clusterShare * totalWeight;
+			region = 0;
+			while (region < regions - 1 && pick >= upTo[region])
+				++region;
+			++hits[region];
+		}
+		else
+			++evenCount;
+
+		// два независимых случайных отклонения по нормальному закону за одно вычисление
+		float g1 = 0.0f, g2 = 0.0f;
+		if (inRing || region >= 0)
+		{
+			const float radius = cry_sqrtf(-2.0f * logf(max(Random(), 1e-7f)));
+			const float turn = Random(0.0f, gf_PI2);
+			g1 = radius * cry_cosf(turn);
+			g2 = radius * cry_sinf(turn);
+		}
+
+		Vec3 dir;
+		if (inRing)
+		{
+			++ringCount;
+			float polar = clamp(gf_PI * 0.5f + g1 * shape.ringWidth, 0.0f, gf_PI);
+			if (shape.bounce && polar > gf_PI * 0.5f)
+				polar = gf_PI - polar;
+			const float phi = (region >= 0) ? azimuth[region] + g2 * width[region] : Random(0.0f, gf_PI2);
+			dir = aroundAxis(cry_cosf(polar), cry_sinf(polar), phi);
+		}
+		else if (region >= 0)
+		{
+			const Vec3 &c = center[region];
+			const Vec3 &cu = centerU[region];
+			const Vec3 &cv = centerV[region];
+			const float a = g1 * width[region];
+			const float b = g2 * width[region];
+			dir = Vec3(c.x + cu.x * a + cv.x * b, c.y + cu.y * a + cv.y * b, c.z + cu.z * a + cv.z * b).normalized();
+			if (dir.Dot(shape.axis) < cosMax)	// за край конуса осколок не вылетает
+				dir = evenDir();
+		}
+		else
+			dir = evenDir();
+		if (hasCarry)	// к разлёту прибавляется скорость самого снаряда
+			dir = Vec3(dir.x + shape.carry.x, dir.y + shape.carry.y, dir.z + shape.carry.z).normalized();
+		pDirs[i] = dir;
+	}
+
+	if (pReport)
+	{
+		pReport->strength = strength;
+		pReport->regions = regions;
+		pReport->ring = ringCount;
+		pReport->even = evenCount;
+		for (int r = 0; r < regions; ++r)
+			pReport->hits[r] = hits[r];
+	}
+}
+// CXP_WPN_07 }
+
+//------------------------------------------------------------------------
+// CXP_WPN_07: строка в консоль: патрон, осколки, число областей и доля осколков в каждой
+static void CXP_LogFragSpread(const char *ammo, const char *form, int tiltDeg, float spread, int total, const SCXPFragReport &report)
+{
+	if (total <= 0)
+		return;
+
+	char shares[128] = "";
+	int len = 0;
+	for (int r = 0; r < report.regions && len < (int)sizeof(shares) - 8; ++r)
+	{
+		const int written = _snprintf(shares + len, sizeof(shares) - len - 1, "%s%d%%", r ? " " : "", (int)(100.0f * report.hits[r] / total + 0.5f));
+		if (written <= 0)
+			break;
+		len += written;
+	}
+	shares[sizeof(shares) - 1] = 0;
+
+	CryLogAlways("[CXP_WPN] frag %s: %d fragments, %s, tilt %d deg, spread %.2f x %.2f = %.2f, ring %d%%, %d regions: %s, even %d%%",
+		ammo, total, form, tiltDeg, spread, g_pGameCVars->g_cxpFragSpread, report.strength, (int)(100.0f * report.ring / total + 0.5f),
+		report.regions, report.regions ? shares : "-", (int)(100.0f * report.even / total + 0.5f));
 }
 
 //------------------------------------------------------------------------
-// CXP: the launch itself (was the body of SpawnFragments)
-int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos, EntityId ownerId, EntityId weaponId, int fmId, bool visualOnly)
+// CXP_WPN_04, 05: откуда осколки и удар вылетают из-за препятствия. Лучи идут навстречу выстрелу и только
+// по тому телу, в которое попал снаряд (pHit): шагами от ближней глубины к дальней, поэтому первая
+// найденная поверхность - ближайшая задняя сторона, а не следующая стена того же здания.
+// Вернёт 1 - задняя сторона нашлась не глубже exitDepth; 2 - тонкий лист; 0 - сплошная толща, дальше не летит.
+// solidDepth: задняя сторона между exitDepth и solidDepth - это сплошной блок (мешки с песком, скала).
+static int CXP_FragmentExitPoint(IPhysicalEntity *pHit, const Vec3 &surfacePos, const Vec3 &dir, float exitDepth, float solidDepth, Vec3 &exitPos)
 {
+	exitPos = surfacePos + dir * 0.05f;
+	if (!pHit || exitDepth <= 0.1f)
+		return 0;
+
+	ray_hit hit;
+
+	// CXP_WPN_05: лист тоньше 2 см - его задняя сторона сразу за точкой удара. Нормаль проверяем, чтобы
+	// не принять за заднюю сторону саму поверхность удара
+	if (gEnv->pPhysicalWorld->RayTraceEntity(pHit, surfacePos + dir * 0.02f, -dir * 0.017f, &hit) > 0 && hit.n.Dot(dir) > 0.0f)
+	{
+		exitPos = surfacePos + dir * 0.1f;
+		return 2;
+	}
+
+	const float step = 0.2f;
+	for (float depth = min(step, exitDepth); ; depth = min(depth + step, exitDepth))
+	{
+		const Vec3 start = surfacePos + dir * depth;
+		if (gEnv->pPhysicalWorld->RayTraceEntity(pHit, start, -dir * (depth - 0.02f), &hit) > 0)
+		{
+			exitPos = hit.pt + dir * 0.1f;
+			return 1;
+		}
+		if (depth >= exitDepth)
+			break;
+	}
+
+	// CXP_WPN_05: задняя сторона есть, но глубже exitDepth - блок слишком толстый
+	if (solidDepth > exitDepth && gEnv->pPhysicalWorld->RayTraceEntity(pHit, surfacePos + dir * solidDepth,
+		-dir * (solidDepth - exitDepth), &hit) > 0)
+		return 0;
+
+	// Поверхностей за ударом нет: это тонкий лист или толща. Луч вперёд из точки сразу за ударом:
+	// внутри толщи он встретит её заднюю грань изнутри (нормаль смотрит по направлению выстрела).
+	if (gEnv->pPhysicalWorld->RayTraceEntity(pHit, surfacePos + dir * 0.05f, dir * 4.0f, &hit) > 0 && hit.n.Dot(dir) > 0.0f)
+		return 0;
+
+	exitPos = surfacePos + dir * 0.1f;
+	return 2;
+}
+
+//------------------------------------------------------------------------
+// CXP_WPN_04: во что попал снаряд с осколками "конусом". isObstacle - стена или предмет, за которыми
+// работает удар <wall_blast>; isBody - человек. Земля и техника - ни то ни другое.
+static const char *CXP_FragmentHitKind(IPhysicalEntity *pHit, const Vec3 &surfacePos, const Vec3 &dir, bool &isObstacle, bool &isBody)
+{
+	isObstacle = false;
+	isBody = false;
+	if (!pHit)
+		return "nothing";
+
+	const int type = pHit->GetType();
+	if (type == PE_LIVING || type == PE_ARTICULATED)
+	{
+		isBody = true;
+		return "body";
+	}
+
+	if (IEntity *pEntity = gEnv->pEntitySystem->GetEntityFromPhysics(pHit))
+		if (g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(pEntity->GetId()))
+			return "vehicle";
+
+	if (type != PE_STATIC && type != PE_RIGID)
+		return "other";
+
+	// земля: короткий луч через точку удара только по ландшафту
+	ray_hit hit;
+	if (gEnv->pPhysicalWorld->RayWorldIntersection(surfacePos - dir * 0.1f, dir * 0.2f, ent_terrain,
+		rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1) > 0)
+		return "terrain";
+
+	isObstacle = true;
+	return type == PE_STATIC ? "static" : "rigid";
+}
+
+//------------------------------------------------------------------------
+// CXP: осколки при взрыве. Выпускает count пуль-осколков из точки взрыва.
+// CXP_WPN_07: их направления выдаёт единственная функция CXP_FragmentDirections.
+// Настройки берутся из блока <fragments> в XML взрывающегося патрона, потолок
+// количества - cvar g_fragmentsMaxCount (0 = без ограничения).
+// Сделано по образцу дроби дробовика (CShotgun::Shoot): SpawnAmmo -> SetParams -> Launch.
+void CProjectile::SpawnFragments(const Vec3 &pos, const Vec3 &shotDir, const Vec3 &surfacePos, const Vec3 &surfaceNormal)
+{
+	// CXP coop: the real fragments come only from the server's projectile (Explode);
+	// a client sees its own visual copy from CGameRules::ClientExplosion
+	SCXPFragBlast blast;
+	blast.pAmmoParams = m_pAmmoParams;
+	blast.pos = pos;
+	blast.shotDir = shotDir;
+	blast.surfacePos = surfacePos;
+	blast.surfaceNormal = surfaceNormal;
+	blast.pHit = m_cxpHitPhysics;
+	blast.stuckNormal = Vec3(ZERO);
+	blast.hasStuckNormal = GetFragmentSurfaceNormal(blast.stuckNormal);
+	blast.ownerId = m_ownerId;
+	blast.weaponId = m_weaponId;
+	blast.projectileId = GetEntityId();
+	blast.fmId = m_fmId;
+	blast.visualOnly = false;
+	LaunchFragments(blast);
+}
+
+//------------------------------------------------------------------------
+// CXP coop: a client of a network game gets the blast through ClientExplosion
+// (effect_class = the exploding ammo's class) and launches the same fragments
+// from its <fragments> block, only for the view: no hit is sent from them
+// (CBullet::HandleEvent), the server's fragments do the damage once. The form of
+// the cloud (belt, ring, cone, flat fan, the carry of the shell) comes from the
+// same CXP_FragmentDirections and the blast data the server sent; the single
+// fragments are random: the same cloud, not the same bullets.
+void CProjectile::SpawnVisualFragments(const ExplosionInfo &explosionInfo)
+{
+	if (explosionInfo.effect_class.empty())
+		return;
+	// the blast behind a wall (<wall_blast>, an explosion with an angle) comes with the
+	// class of the same ammo, but it has no fragments of its own
+	if (explosionInfo.angle > 0.0f)
+		return;
+	IEntityClass *pClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(explosionInfo.effect_class.c_str());
+	const SAmmoParams *pAmmoParams = pClass ? g_pGame->GetWeaponSystem()->GetAmmoParams(pClass) : 0;
+	if (!pAmmoParams || !pAmmoParams->pFragments)
+		return;
+
+	SCXPFragBlast blast;
+	blast.pAmmoParams = pAmmoParams;
+	blast.pos = explosionInfo.pos;
+	blast.pHit = 0;
+	blast.stuckNormal = Vec3(ZERO);
+	blast.hasStuckNormal = false;
+	blast.ownerId = explosionInfo.shooterId;
+	blast.weaponId = explosionInfo.weaponId;
+	blast.projectileId = explosionInfo.weaponId;
+	blast.fmId = 0;
+	blast.visualOnly = true;
+
+	if (explosionInfo.impact)
+	{
+		// the server's Explode: the blast stands 0.2 m before the impact point, against the flight
+		if (explosionInfo.impact_velocity.len2() > 0.0001f)
+			blast.shotDir = explosionInfo.impact_velocity.GetNormalized();
+		else if (explosionInfo.impact_normal.len2() > 0.0001f)
+			blast.shotDir = -explosionInfo.impact_normal.GetNormalized();
+		else
+			blast.shotDir = explosionInfo.dir;
+		blast.surfacePos = explosionInfo.pos + blast.shotDir * 0.2f;
+		blast.surfaceNormal = explosionInfo.impact_normal;
+
+		// the "cone" looks for the back side of the body the shell hit: what the server hit by its id,
+		// else what this machine has at the impact point
+		if (pAmmoParams->pFragments->cone)
+		{
+			if (IEntity *pTarget = explosionInfo.impact_targetId ? gEnv->pEntitySystem->GetEntity(explosionInfo.impact_targetId) : 0)
+				blast.pHit = pTarget->GetPhysics();
+			if (!blast.pHit)
+			{
+				ray_hit hit;
+				if (gEnv->pPhysicalWorld->RayWorldIntersection(blast.surfacePos - blast.shotDir * 0.4f, blast.shotDir * 0.8f,
+					ent_all, rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1) > 0)
+					blast.pHit = hit.pCollider;
+			}
+		}
+	}
+	else
+	{
+		blast.shotDir = explosionInfo.dir;
+		blast.surfacePos = explosionInfo.pos;
+		blast.surfaceNormal = Vec3(ZERO);
+		// a charge stuck to something: this machine's copy of it knows the surface only when it is
+		// stuck to an entity; on a static wall its visual cloud stays a sphere (the server's real one is a half)
+		if (CProjectile *pSource = g_pGame->GetWeaponSystem()->GetProjectile(explosionInfo.weaponId))
+			blast.hasStuckNormal = pSource->GetFragmentSurfaceNormal(blast.stuckNormal);
+	}
+
+	LaunchFragments(blast);
+}
+
+//------------------------------------------------------------------------
+// CXP: the launch itself (was the body of SpawnFragments). CXP coop: runs on the server for the real
+// fragments and on a client for the visual ones, only SCXPFragBlast::visualOnly differs.
+int CProjectile::LaunchFragments(const SCXPFragBlast &blast)
+{
+	const SAmmoParams *pAmmoParams = blast.pAmmoParams;
 	const SFragmentParams *pFragments = pAmmoParams ? pAmmoParams->pFragments : 0;
 	if (!pFragments || pFragments->count <= 0)
 		return 0;
+
+	const Vec3 &pos = blast.pos;
+	const Vec3 &shotDir = blast.shotDir;
+	const Vec3 &surfacePos = blast.surfacePos;
+	const Vec3 &surfaceNormal = blast.surfaceNormal;
+	const char *const ammoName = pAmmoParams->pEntityClass->GetName();
 
 	// Класс осколка ищем по имени здесь, а не при чтении XML: XML гранаты читается
 	// раньше XML осколка (по алфавиту), и в тот момент класса осколка ещё нет.
 	IEntityClass *pFragmentClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(pFragments->ammoType.c_str());
 	if (!pFragmentClass)
 	{
-		GameWarning("CXP: fragment ammo '%s' not found (exploding ammo '%s')", pFragments->ammoType.c_str(), pAmmoParams->pEntityClass->GetName());
+		GameWarning("CXP: fragment ammo '%s' not found (exploding ammo '%s')", pFragments->ammoType.c_str(), ammoName);
 		return 0;
 	}
 
@@ -900,32 +1287,144 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 		count = min(count, g_pGameCVars->g_fragmentsMaxCount);
 
 	int hitTypeId = g_pGame->GetGameRules()->GetHitTypeId(pFragments->hitType.c_str());
-	int spawned = 0;
 
 	// CXP: время запуска осколков - в журнал (сколько стоит создать их все разом)
 	CTimeValue startTime = gEnv->pTimer->GetAsyncTime();
 	const bool bounce = pFragments->wall && CXP_FragmentGroundBelow(pos, pFragments->wallBounceHeight);
+
+	// CXP_WPN_03: "конус" (Гаусс): count - backCount осколков вылетают вперёд из-за препятствия,
+	// backCount - назад, из точки взрыва перед ним
+	int backCount = 0;
+	Vec3 exitPos = pos;
+	int exitKind = 0;	// CXP_WPN_04: 0 - задней стороны нет, 1 - нашлась, 2 - тонкий лист
+	bool isObstacle = false;
+	bool isBody = false;
+	const char *hitKind = "none";
+	if (pFragments->cone)
+	{
+		backCount = (int)(count * pFragments->backShare + 0.5f);
+		exitKind = CXP_FragmentExitPoint(blast.pHit, surfacePos, shotDir, pFragments->exitDepth, pFragments->solidDepth, exitPos);
+		hitKind = CXP_FragmentHitKind(blast.pHit, surfacePos, shotDir, isObstacle, isBody);
+		if (isBody && exitKind == 0)
+		{
+			// у человека конус идёт дальше, за него
+			exitPos = surfacePos + shotDir * 0.6f;
+			exitKind = 1;
+		}
+		else if (!isBody && !isObstacle)
+			exitKind = 0;	// земля и техника: вперёд не летит
+	}
+	// CXP_WPN_04: в толщу вперёд не стреляем, там осколки только застрянут
+	const int forwardCount = (pFragments->cone && exitKind == 0) ? 0 : count - backCount;
+	const float coneHalf = DEG2RAD(pFragments->coneAngle * 0.5f);
+	const float backHalf = DEG2RAD(pFragments->backAngle * 0.5f);
+	// CXP_WPN_05: "сердечник" - ещё один осколок сверх count, строго по выстрелу, всегда виден
+	const int coreCount = (pFragments->cone && exitKind != 0 && pFragments->coreDamage > 0) ? 1 : 0;
+
+	// CXP_WPN_07: направления всех осколков этого взрыва - из одной функции. Форму даёт сам взрыв:
+	// конус; пояс гранаты; снаряд, ударивший в полёте, - кольцо поперёк полёта; иначе вся сфера.
+	const int firstFragment = (count - backCount) - forwardCount;
+	const int dirCount = forwardCount + backCount;
+	std::vector<Vec3> fragDirs(dirCount);
+	SCXPFragReport fragReport;
+	memset(&fragReport, 0, sizeof(fragReport));
+	const char *fragForm = "sphere";
+	int fragTilt = 0;		// на сколько градусов скорость снаряда сносит кольцо вперёд - для консоли
+	bool flatFan = false;	// Гаусс не пробил: брызги плоским веером
+	if (dirCount > 0)
+	{
+		// нормаль преграды всегда смотрит навстречу полёту
+		const bool hasSurface = surfaceNormal.len2() > 0.5f;
+		const Vec3 outward = (surfaceNormal.Dot(shotDir) > 0.0f) ? -surfaceNormal : surfaceNormal;
+
+		SCXPFragShape shape(Vec3(0.0f, 0.0f, 1.0f), gf_PI);
+		if (pFragments->cone)
+		{
+			shape.axis = shotDir;
+			shape.halfAngle = coneHalf;
+			fragForm = "cone";
+		}
+		else if (pFragments->wall)
+		{
+			shape.ringWidth = DEG2RAD(pFragments->wallSpread);
+			shape.ringShare = 1.0f - pFragments->wallCaps;
+			shape.bounce = bounce;
+			fragForm = "belt";
+		}
+		else if ((surfacePos - pos).len2() > 0.0001f)	// был удар в полёте: у взрыва есть ось
+		{
+			shape.axis = shotDir;
+			shape.ringWidth = DEG2RAD(12.0f);
+			shape.ringShare = -1.0f;
+			fragForm = "ring across the flight";
+
+			// скорость снаряда вдоль преграды сносит осколки вперёд, поперёк неё гасится о преграду:
+			// удар в стену в лоб даёт диск вдоль стены, касание земли - веер вперёд
+			const SAmmoParams *pFragAmmo = g_pGame->GetWeaponSystem()->GetAmmoParams(pFragmentClass);
+			const float fragSpeed = pFragments->speed > 0.0f ? pFragments->speed : (pFragAmmo ? pFragAmmo->speed : 1000.0f);
+			const Vec3 along = hasSurface ? shotDir - outward * shotDir.Dot(outward) : shotDir;
+			shape.carry = along * (pAmmoParams->speed * pFragments->carry / max(fragSpeed, 1.0f));
+			if (g_pGameCVars->g_cxpFragSpread > 0.0f)	// при 0 разлёт равномерный и сноса нет
+				fragTilt = (int)(RAD2DEG(atan2f(shape.carry.GetLength(), 1.0f)) + 0.5f);
+		}
+		else if (blast.hasStuckNormal)	// заряд прилип к поверхности: осколки только от неё
+		{
+			shape.axis = blast.stuckNormal;
+			shape.halfAngle = gf_PI * 0.5f;
+			fragForm = "half sphere off the surface";
+		}
+		if (forwardCount > 0)
+			CXP_FragmentDirections(shape, pFragments->spread, forwardCount, &fragDirs[0], &fragReport);
+		if (backCount > 0)
+		{
+			SCXPFragShape backShape(-shotDir, backHalf);
+			if (exitKind == 0 && hasSurface)	// не пробил: плоский веер брызг вдоль преграды
+			{
+				flatFan = g_pGameCVars->g_cxpFragSpread > 0.0f;	// при 0 - равномерно по полусфере
+				backShape.axis = outward;
+				backShape.halfAngle = gf_PI * 0.5f;
+				backShape.ringWidth = DEG2RAD(6.0f);
+				backShape.ringShare = 1.0f;
+				backShape.bounce = true;
+			}
+			CXP_FragmentDirections(backShape, 0.0f, backCount, &fragDirs[forwardCount], 0);
+		}
+	}
+	int spawned = 0;
 	int visible = 0;
 
-	for (int i = 0; i < count; ++i)
+	for (int i = firstFragment; i < count + coreCount; ++i)
 	{
 		CProjectile *pFragment = g_pGame->GetWeaponSystem()->SpawnAmmo(pFragmentClass, false);
 		if (!pFragment)
 			continue;
 
-		Vec3 dir = CXP_FragmentDirection(pFragments, bounce);
+		const bool isCore = (i >= count);	// CXP_WPN_05
+		Vec3 origin = pos;
+		Vec3 fragDir;
+		if (isCore)
+		{
+			origin = exitPos;
+			fragDir = shotDir;
+		}
+		else
+		{
+			fragDir = fragDirs[i - firstFragment];	// CXP_WPN_07
+			if (pFragments->cone && i < count - backCount)	// CXP_WPN_03: вперёд - из-за препятствия
+				origin = exitPos;
+		}
 
 		// CXP: видна только доля visibleShare осколков (модель-трассер в слоте 0), остальные
 		// летят невидимыми - урон и попадания у всех одинаковые
-		if (Random() >= pFragments->visibleShare)
+		if (!isCore && Random() >= pFragments->visibleShare)
 			pFragment->GetEntity()->SetSlotFlags(0, pFragment->GetEntity()->GetSlotFlags(0) & (~ENTITY_SLOT_RENDER));
 		else
 			++visible;
 
 		// Хозяин осколка - тот, кто бросил гранату: убийство засчитывается ему.
 		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
-		pFragment->SetParams(ownerId, 0, weaponId, fmId, pFragments->damage, hitTypeId);
-		pFragment->SetFragmentParams(pFragments->damageDropPerMeter, pFragments->damageDropMinDistance, visualOnly);
+		pFragment->SetParams(blast.ownerId, 0, blast.weaponId, blast.fmId, isCore ? pFragments->coreDamage : pFragments->damage, hitTypeId);
+		pFragment->SetFragmentParams(isCore ? pFragments->coreDropPerMeter : pFragments->damageDropPerMeter, pFragments->damageDropMinDistance, blast.visualOnly);
 
 		// SetParams велит пуле не сталкиваться с хозяином (чтобы стрелок не попадал
 		// сам в себя). Осколок должен задевать и бросившего - снимаем это исключение.
@@ -945,17 +1444,47 @@ int CProjectile::LaunchFragments(const SAmmoParams *pAmmoParams, const Vec3 &pos
 		if (pFragments->speed > 0.0f && pFragment->GetSpeed() > 0.0f)
 			speedScale = pFragments->speed / pFragment->GetSpeed();
 
-		pFragment->Launch(pos, dir, ZERO, speedScale);
+		pFragment->Launch(origin, fragDir, ZERO, speedScale);
 		++spawned;
 	}
 
 	// CXP: one line a blast - how many fragments came out, the pattern, and how long the launch took
 	// (their flight and hits come in the next frames and are not counted here)
 	CryLogAlways("[CXP] %s: %d of %d fragments (%s, %d shown)%s, %s%s, launched in %.1f ms at (%.1f, %.1f, %.1f) server=%d client=%d mp=%d",
-		pAmmoParams->pEntityClass->GetName(), spawned, count, pFragments->ammoType.c_str(), visible, visualOnly ? " for the view" : "",
-		pFragments->wall ? "wall" : "sphere", bounce ? " (lower half bounced off the ground)" : "",
+		ammoName, spawned, count + coreCount, pFragments->ammoType.c_str(), visible, blast.visualOnly ? " for the view" : "",
+		pFragments->cone ? "cone" : (pFragments->wall ? "wall" : "sphere"), bounce ? " (lower half bounced off the ground)" : "",
 		(gEnv->pTimer->GetAsyncTime() - startTime).GetMilliSeconds(), pos.x, pos.y, pos.z,
 		(int)gEnv->bServer, (int)gEnv->bClient, (int)gEnv->bMultiplayer);
+
+	// CXP_WPN_07: сразу в консоль - как разлетелись осколки этого взрыва
+	if (g_pGameCVars->g_cxpFragLog)
+		CXP_LogFragSpread(ammoName, fragForm, fragTilt, pFragments->spread, forwardCount, fragReport);
+
+	// CXP_WPN_04: удар за препятствием - второй взрыв конусом от его задней стороны. Он идёт через
+	// ServerExplosion, поэтому вспышка, дым и звук дойдут до всех клиентов.
+	// CXP coop: запускает только сервер; у клиента этот взрыв придёт сам (ClExplosion).
+	bool wallBlast = false;
+	if (!blast.visualOnly && pFragments->cone && isObstacle && exitKind != 0 && pAmmoParams->pWallBlast)
+	{
+		const SWallBlastParams *pBlast = pAmmoParams->pWallBlast;
+		CGameRules *pGameRules = g_pGame->GetGameRules();
+		ExplosionInfo wallInfo(blast.ownerId, blast.projectileId, pBlast->damage, exitPos, shotDir, pBlast->minRadius, pBlast->maxRadius,
+			pBlast->minPhysRadius, pBlast->maxPhysRadius, DEG2RAD(pBlast->angle), pBlast->pressure, pBlast->holeSize,
+			pGameRules->GetHitTypeId(pBlast->type.c_str()));
+		wallInfo.SetEffect(pBlast->effect.c_str(), pBlast->effectScale, pBlast->maxBlurDist);
+		wallInfo.SetEffectClass(ammoName);
+		pGameRules->ServerExplosion(wallInfo);
+		wallBlast = true;
+	}
+
+	// CXP_WPN_04: во что попали, где вылетели осколки и был ли удар за стеной - для проверки в игре
+	if (pFragments->cone)
+		CryLogAlways("[CXP_WPN] %s: cone - %d fragments forward from %s (%.2f m behind the impact point), %d back%s; hit %s, wall blast %s, core %s%s",
+			ammoName, forwardCount,
+			exitKind == 1 ? "the back side of the obstacle" : (exitKind == 2 ? "behind a thin sheet" : "nowhere (solid)"),
+			(exitPos - surfacePos).len(), backCount, flatFan ? " as a flat fan along the surface" : "", hitKind, wallBlast ? "yes" : "no", coreCount ? "yes" : "no",
+			blast.visualOnly ? " (for the view)" : "");
+
 	return spawned;
 }
 

@@ -68,6 +68,11 @@ SExplosionParams::SExplosionParams(const IItemParamsNode* explosion)
 , maxblurdist(10)
 , hitTypeId(0)
 , pParticleEffect(0)
+, decalSize(1.0f)	// CXP_WPN_05
+, decalLifetime(30.0f)
+, screenFlash(0.0f)
+, screenFlashRadius(40.0f)
+, screenFlashTime(0.35f)
 {
 	const char* effect = 0;
 
@@ -87,6 +92,14 @@ SExplosionParams::SExplosionParams(const IItemParamsNode* explosion)
 	reader.Read("effect_scale", effectScale);
 	reader.Read("radialblurdist", maxblurdist);
 	reader.Read("type", type);
+	reader.Read("sound", sound);	// CXP_WPN_04
+	reader.Read("decal", decal);	// CXP_WPN_05
+	reader.Read("decal_size", decalSize);
+	reader.Read("decal_lifetime", decalLifetime);
+	reader.Read("screen_flash", screenFlash);
+	reader.Read("screen_flash_radius", screenFlashRadius);
+	reader.Read("screen_flash_time", screenFlashTime);
+	screenFlashTime = max(screenFlashTime, 0.05f);
 
 	CGameRules *pGameRules = g_pGame->GetGameRules();
 	if (pGameRules)
@@ -131,6 +144,16 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 , wallCaps(0.1f)
 , wallBounceHeight(1.0f)
 , visibleShare(0.1f)
+, cone(false)
+, coneAngle(40.0f)
+, backShare(0.2f)
+, backAngle(120.0f)
+, exitDepth(1.0f)
+, solidDepth(0.0f)	// CXP_WPN_05
+, coreDamage(0)
+, coreDropPerMeter(0.0f)
+, spread(0.0f)	// CXP_WPN_07
+, carry(1.0f)	// CXP_WPN_07
 {
 	CItemParamReader reader(fragments);
 	reader.Read("count", count);
@@ -144,6 +167,7 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 	string pattern;
 	reader.Read("pattern", pattern);
 	wall = !stricmp(pattern.c_str(), "wall");
+	cone = !stricmp(pattern.c_str(), "cone");	// CXP_WPN_03
 	reader.Read("wall_spread", wallSpread);
 	reader.Read("wall_caps", wallCaps);
 	reader.Read("wall_bounce_height", wallBounceHeight);
@@ -151,6 +175,64 @@ SFragmentParams::SFragmentParams(const IItemParamsNode* fragments)
 	wallCaps = clamp(wallCaps, 0.0f, 1.0f);
 	reader.Read("visible_share", visibleShare);
 	visibleShare = clamp(visibleShare, 0.0f, 1.0f);
+	// CXP_WPN_03: настройки "конуса" (pattern = "cone")
+	reader.Read("cone_angle", coneAngle);
+	reader.Read("back_share", backShare);
+	reader.Read("back_angle", backAngle);
+	reader.Read("exit_depth", exitDepth);
+	reader.Read("solid_depth", solidDepth);	// CXP_WPN_05
+	reader.Read("core_damage", coreDamage);
+	reader.Read("core_drop_per_meter", coreDropPerMeter);
+	coneAngle = clamp(coneAngle, 0.0f, 180.0f);
+	backShare = clamp(backShare, 0.0f, 1.0f);
+	backAngle = clamp(backAngle, 0.0f, 360.0f);
+	exitDepth = clamp(exitDepth, 0.0f, 5.0f);
+	solidDepth = clamp(solidDepth, 0.0f, 20.0f);	// CXP_WPN_05
+	coreDamage = max(coreDamage, 0);
+	coreDropPerMeter = max(coreDropPerMeter, 0.0f);
+	reader.Read("spread", spread);	// CXP_WPN_07
+	spread = clamp(spread, 0.0f, 1.0f);
+	reader.Read("carry", carry);	// CXP_WPN_07
+	carry = max(carry, 0.0f);
+}
+
+// CXP_WPN_04: настройки удара за препятствием из блока <wall_blast>
+SWallBlastParams::SWallBlastParams(const IItemParamsNode* node)
+: damage(0.0f)
+, minRadius(1.0f)
+, maxRadius(5.0f)
+, minPhysRadius(0.5f)
+, maxPhysRadius(3.0f)
+, angle(170.0f)
+, pressure(100.0f)
+, holeSize(0.0f)
+, type("frag")
+, effectScale(1.0f)
+, maxBlurDist(0.0f)
+, decalSize(1.0f)	// CXP_WPN_05
+, decalLifetime(30.0f)
+, smokeScale(1.0f)
+{
+	CItemParamReader reader(node);
+	reader.Read("damage", damage);
+	reader.Read("min_radius", minRadius);
+	reader.Read("max_radius", maxRadius);
+	reader.Read("min_phys_radius", minPhysRadius);
+	reader.Read("max_phys_radius", maxPhysRadius);
+	reader.Read("angle", angle);
+	reader.Read("pressure", pressure);
+	reader.Read("hole_size", holeSize);
+	reader.Read("type", type);
+	reader.Read("effect", effect);
+	reader.Read("effect_scale", effectScale);
+	reader.Read("radialblurdist", maxBlurDist);
+	reader.Read("sound", sound);
+	reader.Read("decal", decal);	// CXP_WPN_05
+	reader.Read("decal_size", decalSize);
+	reader.Read("decal_lifetime", decalLifetime);
+	reader.Read("smoke_effect", smokeEffect);
+	reader.Read("smoke_scale", smokeScale);
+	angle = clamp(angle, 1.0f, 360.0f);
 }
 
 STrailParams::STrailParams(const IItemParamsNode* trail)
@@ -199,6 +281,9 @@ SAmmoParams::SAmmoParams(const IItemParamsNode* pItemParams_, const IEntityClass
 , hitPoints(-1)
 , noBulletHits(false)
 , quietRemoval(false)
+, destroyWhenStopped(false)
+, viewDistRatio(0)	// CXP_WPN_05
+, hideModelWhenStopped(false)	// CXP_WPN_06
 , physicalizationType(ePT_None)
 , mass(1.0f)
 , speed(0.0f)
@@ -214,6 +299,7 @@ SAmmoParams::SAmmoParams(const IItemParamsNode* pItemParams_, const IEntityClass
 , pExplosion(0)
 , pFlashbang(0)
 , pFragments(0)
+, pWallBlast(0)
 , pWhiz(0)
 , pRicochet(0)
 , pTrail(0)
@@ -232,6 +318,7 @@ SAmmoParams::~SAmmoParams()
 	delete pExplosion;
 	delete pFlashbang;
 	delete pFragments;
+	delete pWallBlast;
 	delete pWhiz;
 	delete pRicochet;
 	delete pTrail;
@@ -261,6 +348,7 @@ void SAmmoParams::Init(const IItemParamsNode* pItemParams_, const IEntityClass* 
 	LoadExplosion();
 	LoadFlashbang();
 	LoadFragments();
+	LoadWallBlast();
 	LoadTrailsAndWhizzes();
 }
 
@@ -300,6 +388,9 @@ void SAmmoParams::LoadFlagsAndParams()
 		reader.Read("hitPoints",hitPoints);
 		reader.Read("noBulletHits",noBulletHits);
 		reader.Read("quietRemoval",quietRemoval);
+		reader.Read("destroy_when_stopped", destroyWhenStopped);	// CXP_WPN_04
+		reader.Read("view_dist_ratio", viewDistRatio);	// CXP_WPN_05
+		reader.Read("hide_model_when_stopped", hideModelWhenStopped);	// CXP_WPN_06
 		reader.Read("vehicle_hit_type", vehicleHitType);	// CXP: см. AmmoParams.h
 		reader.Read("sleepTime", sleepTime);
 
@@ -414,12 +505,14 @@ void SAmmoParams::LoadGeometry()
 			Ang3 angles(0,0,0);
 			Vec3 position(0,0,0);
 			float scale=1.0f;
+			float scaleWidth=1.0f;	// CXP_WPN_05: толщина отдельно от длины (длина модели - ось Y)
 			firstperson->GetAttribute("position", position);
 			firstperson->GetAttribute("angles", angles);
 			firstperson->GetAttribute("scale", scale);
+			firstperson->GetAttribute("scale_width", scaleWidth);
 
 			fpLocalTM = Matrix34(Matrix33::CreateRotationXYZ(DEG2RAD(angles)));
-			fpLocalTM.Scale(Vec3(scale, scale, scale));
+			fpLocalTM.Scale(Vec3(scale*scaleWidth, scale, scale*scaleWidth));
 			fpLocalTM.SetTranslation(position);
 
 			fpGeometry = gEnv->p3DEngine->LoadStatObj(modelName);
@@ -480,6 +573,14 @@ void SAmmoParams::LoadFragments()
 	const IItemParamsNode* fragments = pItemParams->GetChild("fragments");
 	if (fragments)
 		pFragments = new SFragmentParams(fragments);
+}
+
+// CXP_WPN_04: блок <wall_blast> - удар за препятствием
+void SAmmoParams::LoadWallBlast()
+{
+	const IItemParamsNode* wallBlast = pItemParams->GetChild("wall_blast");
+	if (wallBlast)
+		pWallBlast = new SWallBlastParams(wallBlast);
 }
 
 void SAmmoParams::LoadTrailsAndWhizzes()

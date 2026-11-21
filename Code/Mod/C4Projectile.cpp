@@ -110,6 +110,18 @@ void CC4Projectile::OnHit(const HitInfo& hit)
 	CProjectile::OnHit(hit);
 }
 
+//-------------------------------------------
+// CXP_WPN_07: ось Y прилипшего заряда смотрит в поверхность (Stick, StickToStaticObject), наружу - обратно ей.
+// На человеке (StickToCharacter, там m_notStick) поверхности нет: заряд рвётся во все стороны.
+bool CC4Projectile::GetFragmentSurfaceNormal(Vec3 &normal) const
+{
+	if (!m_stuck || m_notStick)
+		return false;
+
+	normal = -GetEntity()->GetWorldTM().GetColumn1().GetNormalized();
+	return true;
+}
+
 //-----------------------------------------------
 //This function is only executed on the server
 void CC4Projectile::Stick(EventPhysCollision *pCollision)

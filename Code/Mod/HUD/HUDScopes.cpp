@@ -78,6 +78,84 @@ void CHUDScopes::LoadFlashFiles(bool force)
 
 //-----------------------------------------------------------------------------------------------------
 
+// CXP_IMM 05 (21.11.2026): with hud_cxpBinocularScan 1 the binoculars outline only what the camera can see: there must be
+// a clear line to the head or the chest. One soldier is re-checked at most 5 times a second.
+// Leaves have no collision, so a soldier in a bush still counts as seen.
+// CXP coop: a client has no AI objects, the head is then taken from the actor's own eyes.
+namespace
+{
+	struct SCXPBinocularSeen
+	{
+		float time;
+		bool seen;
+	};
+}
+
+static Vec3 CXPBinocularHead(IEntity *pEntity, IActor *pActor)
+{
+	if(IAIObject *pAIObject = pEntity->GetAI())
+		return pAIObject->GetPos();
+	if(IMovementController *pMC = pActor ? pActor->GetMovementController() : 0)
+	{
+		SMovementState state;
+		pMC->GetMovementState(state);
+		if(!state.eyePosition.IsZero())
+			return state.eyePosition;
+	}
+	return pEntity->GetWorldPos() + Vec3(0.0f, 0.0f, 1.6f);
+}
+
+static bool CXPBinocularSees(IEntity *pEntity, IActor *pActor, IPhysicalEntity *pViewerPhysics)
+{
+	static std::map<EntityId, SCXPBinocularSeen> s_seen;
+	static float s_lastLog = -100.0f;
+
+	const float now = gEnv->pTimer->GetFrameStartTime().GetSeconds();
+	const EntityId id = pEntity->GetId();
+
+	std::map<EntityId, SCXPBinocularSeen>::iterator it = s_seen.find(id);
+	if(it != s_seen.end() && fabsf(now - it->second.time) < 0.2f)
+		return it->second.seen;
+
+	const Vec3 camera = gEnv->pSystem->GetViewCamera().GetPosition();
+	const Vec3 head = CXPBinocularHead(pEntity, pActor);
+	const Vec3 chest = (head + pEntity->GetWorldPos()) * 0.5f;
+	const Vec3 points[2] = {head, chest};
+
+	bool seen = false;
+	for(int i = 0; i < 2 && !seen; ++i)
+	{
+		ray_hit hit;
+		memset(&hit, 0, sizeof(hit));
+		hit.dist = -1.0f;
+		const int hits = gEnv->pPhysicalWorld->RayWorldIntersection(camera, points[i] - camera,
+			ent_static|ent_terrain|ent_rigid|ent_sleeping_rigid, (13&rwi_pierceability_mask), &hit, 1,
+			pViewerPhysics, pEntity->GetPhysics());
+		seen = (hits <= 0 || hit.dist < 0.0f);
+	}
+
+	if(it == s_seen.end())
+	{
+		if(s_seen.size() > 128)
+			s_seen.clear();
+		SCXPBinocularSeen entry = {now, seen};
+		s_seen[id] = entry;
+	}
+	else
+	{
+		if(it->second.seen != seen && fabsf(now - s_lastLog) > 1.0f)
+		{
+			s_lastLog = now;
+			CryLogAlways("[CXP_IMM] 05 binoculars: %s %s", pEntity->GetName(), seen ? "in clear view, outlined" : "behind cover, no outline");
+		}
+		it->second.time = now;
+		it->second.seen = seen;
+	}
+	return seen;
+}
+
+//-----------------------------------------------------------------------------------------------------
+
 bool CHUDScopes::GetEnemyAlertness(IEntity *pEntity,IAIObject *pAIPlayer,int &iAlertnessState)
 {
 	iAlertnessState = 0;
@@ -98,6 +176,9 @@ bool CHUDScopes::GetEnemyAlertness(IEntity *pEntity,IAIObject *pAIPlayer,int &iA
 
 void CHUDScopes::SetSilhouette(IActor *pActor,int iAlertnessState)
 {
+	// CXP_IMM 05: one colour for everybody, the alert state of the enemy is not shown. hud_cxpBinocularScan 2 = as in vanilla
+	if(g_pGameCVars->hud_cxpBinocularScan != 2)
+		iAlertnessState = 0;
 	if(0 == iAlertnessState)
 	{
 		float r = ((unsigned char) ((g_pGameCVars->hud_colorLine >> 16)	& 0xFF)) / 255.0f;
@@ -226,6 +307,15 @@ void CHUDScopes::DisplayBinoculars(CPlayer* pPlayerActor)
 			int iAlertnessState = 0;
 			if(!GetEnemyAlertness(pEntity,pAIPlayer,iAlertnessState))
 				continue;
+
+			// CXP_IMM 05: 0 = no outlines at all, 1 = only with a clear line to the soldier, 2 = as in vanilla
+			const int cxpScan = g_pGameCVars->hud_cxpBinocularScan;
+			if(cxpScan == 0 || (cxpScan == 1 && !CXPBinocularSees(pEntity, pActor, pPlayerActor->GetEntity()->GetPhysics())))
+			{
+				g_pHUD->m_pHUDSilhouettes->ResetSilhouette(uiEntityId);
+				drawnEntities[uiEntityId] = true;
+				continue;
+			}
 
 			SetSilhouette(pActor,iAlertnessState);
 

@@ -92,6 +92,8 @@ void CRocket::HandleEvent(const SGameObjectEvent &event)
 
     IEntity* pTarget = pCollision->iForeignData[1]==PHYS_FOREIGN_ID_ENTITY ? (IEntity*)pCollision->pForeignData[1] : 0;
 
+    // CXP_WPN_03: во что попали - для осколков "конусом" (по этому телу ищется задняя сторона препятствия)
+    m_cxpHitPhysics = pCollision->pEntity[1];
     Explode(true, true, pCollision->pt, pCollision->n, pCollision->vloc[0], pTarget?pTarget->GetId():0);
 	}
 }

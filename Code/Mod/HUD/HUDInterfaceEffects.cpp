@@ -536,6 +536,10 @@ void CHUD::IndicateDamage(EntityId weaponId, Vec3 direction, bool onVehicle)
 		}
 	}
 
+	// CXP_IMM 08: no arcs "where the hit came from" on the vehicle HUD. hud_cxpVehicleMarks 1 = as in vanilla
+	if(onVehicle && !g_pGameCVars->hud_cxpVehicleMarks)
+		return;
+
 	IMovementController *pMovementController = NULL;
 
 	float fFront = 0.0f;
@@ -619,6 +623,10 @@ void CHUD::IndicateHit(bool enemyIndicator,IEntity *pEntity, bool explosionFeedb
 			m_pHUDCrosshair->GetFlashAnim()->Invoke("indicateHit");
 		else
 		{
+			// CXP_IMM 08: no hit mark and no outline of the target on the vehicle HUD. hud_cxpVehicleMarks 1 = as in vanilla
+			if(!g_pGameCVars->hud_cxpVehicleMarks)
+				return;
+
 			m_pHUDVehicleInterface->m_animMainWindow.Invoke("indicateHit", enemyIndicator);
 
 			if(pEntity && !gEnv->bMultiplayer)

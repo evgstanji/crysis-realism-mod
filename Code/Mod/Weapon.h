@@ -300,6 +300,9 @@ public:
 	ILINE virtual void		LowerWeapon(bool lower) { m_weaponLowered = lower; }
 	ILINE virtual bool		IsWeaponLowered() { return m_weaponLowered; }
 	ILINE virtual bool    IsPendingFireRequest() { return m_requestedFire; }
+	// CXP_IMM W15: was the trigger really let go after the last dry click
+	ILINE bool CXPTriggerReleased() const { return m_cxpTriggerReleased; }
+	ILINE void CXPSetTriggerReleased(bool released) { m_cxpTriggerReleased = released; }
 
 	bool		GetFireAlternation() { return m_fire_alternation;}
 	void		SetFireAlternation(bool fireAlt) { m_fire_alternation = fireAlt;}
@@ -729,6 +732,7 @@ private:
 
 	//Flags for force input states (make weapon more responsive)
 	bool m_requestedFire;
+	bool m_cxpTriggerReleased = true;	// CXP_IMM W15
 
 	ILINE void ClearInputFlags() {m_requestedFire=false;}
 

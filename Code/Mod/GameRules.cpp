@@ -17,6 +17,8 @@
 #include "CoopAgent.h"
 #include "CoopProps.h"
 #include "CoopText.h"
+#include "CXPVehicleFire.h"	// CXP_VEH 36: burning vehicles
+#include "CXPAIFear.h"	// CXP: страх солдат ИИ
 #include "Game.h"
 #include "GameCVars.h"
 #include "Actor.h"
@@ -111,6 +113,8 @@ CGameRules::~CGameRules()
 bool CGameRules::Init( IGameObject * pGameObject )
 {
 	SetGameObject(pGameObject);
+	CXPVehicleFire::Reset();	// CXP_VEH 36: nothing burns on a new level
+	CXPAIFear::Reset();	// CXP: новый уровень - все солдаты спокойны
 
 	if (!GetGameObject()->BindToNetwork())
 		return false;
@@ -298,19 +302,26 @@ void CGameRules::FullSerialize( TSerialize ser )
 
 	if(g_pGame->GetWeaponSystem())
 		g_pGame->GetWeaponSystem()->Serialize(ser);
+
+	CXPVehicleFire::Serialize(ser);	// CXP_VEH 39: which vehicles the missions already count as destroyed
 }
 
 //-----------------------------------------------------------------------------------------------------
 void CGameRules::PostSerialize()
 {
 	SAFE_HUD_FUNC(PostSerialize());
+	CXPVehicleFire::Reset(true);	// CXP_VEH 36: a loaded save: the fires of before it are gone
 }
 
 //------------------------------------------------------------------------
+void CXP_UpdateScreenFlash(float frameTime);	// CXP_WPN_05: GameRulesClientServer.cpp
+
 void CGameRules::Update( SEntityUpdateContext& ctx, int updateSlot )
 {
 	if (updateSlot!=0)
 		return;
+
+	CXP_UpdateScreenFlash(ctx.fFrameTime);	// CXP_WPN_05: затухание вспышки экрана
 
 	//g_pGame->GetServerSynchedStorage()->SetGlobalValue(15, 1026);
 
@@ -319,6 +330,8 @@ void CGameRules::Update( SEntityUpdateContext& ctx, int updateSlot )
 	if (server)
   {
     ProcessQueuedExplosions();
+    CXPVehicleFire::Update();	// CXP_VEH 36: burning vehicles
+    CXPAIFear::Update();	// CXP: числа страха над солдатами (g_cxpAIFearDebug), уборка
 		UpdateEntitySchedules(ctx.fFrameTime);
 
 		if (m_pShotValidator)
@@ -3505,7 +3518,7 @@ void CGameRules::CreateScriptHitInfo(SmartScriptTable &scriptHitInfo, const HitI
 		hit.SetValue("target", pTarget?pTarget->GetScriptTable():(IScriptTable *)0);
 		hit.SetValue("shooter", pShooter?pShooter->GetScriptTable():(IScriptTable *)0);
 		hit.SetValue("weapon", pWeapon?pWeapon->GetScriptTable():(IScriptTable *)0);
-		//hit.SetValue("projectile_class", pProjectile?pProjectile->GetClass()->GetName():"");
+		hit.SetValue("projectile_class", pProjectile?pProjectile->GetClass()->GetName():"");	// CXP_WPN_05: имя снаряда для журнала [CXP_HIT]
 
 		hit.SetValue("materialId", hitInfo.material);
 		

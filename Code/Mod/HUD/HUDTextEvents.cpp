@@ -273,10 +273,25 @@ CHUD::LocalizeWithParams(const char* label, bool bAdjustActions, const char* par
 }
 
 
+// CXP_IMM 03 (21.11.2026): tutorial hints and the "lower the difficulty" hint are not shown.
+// Chapter titles and "objective updated" stay. hud_cxpTutorialHints 1 = as in vanilla
+static bool CXPIsHiddenHint(const char* label)
+{
+	if(!label || g_pGameCVars->hud_cxpTutorialHints)
+		return false;
+	if(strnicmp(label, "@tutorial.", 10) != 0 && stricmp(label, "@HintDifficulty") != 0)
+		return false;
+	CryLogAlways("[CXP_IMM] 03 hint hidden: %s", label);
+	return true;
+}
+
 void CHUD::DisplayFlashMessage(const char* label, int pos /* = 1 */, const ColorF &col /* = Col_White */, bool formatWStringWithParams /* = false */, const char* paramLabel1 /* = 0 */, const char* paramLabel2 /* = 0 */, const char* paramLabel3 /* = 0 */, const char* paramLabel4 /* = 0 */)
 {
 	CoopAI::TraceHUD("message", "%s pos=%d params=%s|%s|%s|%s", label ? label : "", pos, paramLabel1 ? paramLabel1 : "", paramLabel2 ? paramLabel2 : "", paramLabel3 ? paramLabel3 : "", paramLabel4 ? paramLabel4 : "");
 	if(!label || m_quietMode)
+		return;
+
+	if(CXPIsHiddenHint(label))
 		return;
 
 	unsigned int packedColor = col.pack_rgb888();
@@ -342,6 +357,9 @@ void CHUD::DisplayBigOverlayFlashMessage(const char* label, float duration, int 
 {
 	CoopAI::TraceHUD("bigoverlay", "%s duration=%.1f", label ? label : "", duration);
 	if(!label)
+		return;
+
+	if(CXPIsHiddenHint(label))
 		return;
 
 	unsigned int packedColor = col.pack_rgb888();
@@ -1316,6 +1334,13 @@ void CHUD::DisplayAmmoPickup(const char* ammoName, int ammoAmount)
 {
 	if(!m_bShow || m_quietMode)
 		return;
+
+	// CXP_IMM 04: no "+30 rounds" popup. The counter on the panel and the pickup sound stay. hud_cxpAmmoPickupInfo 1 = as in vanilla
+	if(!g_pGameCVars->hud_cxpAmmoPickupInfo)
+	{
+		CryLogAlways("[CXP_IMM] 04 ammo popup hidden: %s +%d", ammoName, ammoAmount);
+		return;
+	}
 
 	int type = stl::find_in_map(m_hudAmmunition, ammoName, 0);
 	if(!type)

@@ -21,6 +21,7 @@ History:
 #include "Weapon.h"
 #include "IWorldQuery.h"
 #include "GameCVars.h"
+#include "CXPTankAim.h"	// CXP_VEH 25: the old big sight is not drawn with the tank aim
 
 CHUDVehicleInterface::CHUDVehicleInterface(CHUD *pHUD, CGameFlashAnimation *pAmmo) : m_pVehicle(NULL)
 {
@@ -86,8 +87,13 @@ void CHUDVehicleInterface::Update(float fDeltaTime)
 			m_lastSetFriendly = m_friendlyFire;
 		}
 
-		m_animMainWindow.GetFlashPlayer()->Advance(fDeltaTime);
-		m_animMainWindow.GetFlashPlayer()->Render();
+		// CXP_VEH 25 (21.11.2026): with the tank aim the old big sight is not drawn (cl_cxpTankHideSight);
+		// the window stays "visible" so that nothing else (forced crosshair, reload bars) changes
+		if (!CXPTankAim::HidesVehicleSight(m_pVehicle))
+		{
+			m_animMainWindow.GetFlashPlayer()->Advance(fDeltaTime);
+			m_animMainWindow.GetFlashPlayer()->Render();
+		}
 	}
 
 	if(m_animStats.GetVisible())

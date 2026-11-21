@@ -13,6 +13,7 @@
 #include "NetInputChainDebug.h"
 #include "Item.h"
 #include "CoopAgent.h"
+#include "CXPTankAim.h"	// CXP_VEH 12: the tank gun fires along the barrel
 
 #define ENABLE_NAN_CHECK
 
@@ -1384,7 +1385,7 @@ void CPlayerMovementController::UpdateMovementState( SMovementState& state )
 		// камеры (CPlayerRotation::ProcessCXPFreeAim); тот же поворот у модели оружия (CPlayerView)
 		if (m_pPlayer->IsClient())
 		{
-			const Ang3 &freeAim = m_pPlayer->GetCXPFreeAim();
+			const Ang3 freeAim(m_pPlayer->GetCXPWeaponAim());	// CXP_IMM W08: free aim plus the part of the recoil the hands took
 			if (freeAim.x != 0.0f || freeAim.z != 0.0f)
 			{
 				Quat aimQuat = m_pPlayer->GetViewQuatFinal() * Quat::CreateRotationZ(freeAim.z) * Quat::CreateRotationX(freeAim.x);
@@ -1528,6 +1529,10 @@ void CPlayerMovementController::UpdateMovementState( SMovementState& state )
 		IMovementController *pVehicleMovementController = pVehicle->GetPassengerMovementController(m_pPlayer->GetEntityId());
 		if (pVehicleMovementController)
 			pVehicleMovementController->GetMovementState(state);
+
+		// CXP_VEH 12 (21.11.2026): with the tank aim on, the shot goes along the barrel and not to the centre
+		// of the screen (the vehicle seat fills the state from the rendered camera, which now is the look)
+		CXPTankAim::OverrideFireState(pVehicle, m_pPlayer->GetEntityId(), state);
 	}	
 
 	const IAnimatedCharacter* pAC = m_pPlayer->GetAnimatedCharacter();

@@ -47,6 +47,10 @@ CVehicleMovementTank::CVehicleMovementTank()
   m_steeringImpulseMax = 0.f;
   m_steeringImpulseRelaxMin = 0.f;
   m_steeringImpulseRelaxMax = 0.f;
+
+  m_cxpPivotW = 0.f;
+  m_cxpPivotPedal = 0.f;
+  m_cxpReverseLowFric = false;
 }
 
 //------------------------------------------------------------------------
@@ -198,6 +202,8 @@ void CVehicleMovementTank::ProcessMovement(const float deltaTime)
   }
   Limit(m_currSteer, -m_steerLimit, m_steerLimit);  
   
+  bool cxpPivot = false;	// CXP_VEH 22: a player is turning on the spot this step
+
   if (abs(m_currSteer) > 0.0001f) 
   {
     // if steering, apply full throttle to have enough turn power    
@@ -212,7 +218,28 @@ void CVehicleMovementTank::ProcessMovement(const float deltaTime)
       // todo
       float steerLim = 0.8f;
       Limit(m_currSteer, -steerLim*m_steerLimit, steerLim*m_steerLimit);
+
+      // CXP_VEH 22 (21.11.2026): a heavy hull. Vanilla gives full throttle here and the tank spins at once.
+      // For a player the throttle now follows a yaw rate that grows with g_cxpTankPivotAccel up to
+      // g_cxpTankPivotRate (PI on the measured rate); the steering itself stays as it was, so the tank
+      // still turns on the spot and does not creep forward.
+      if (!m_movementAction.isAI && g_pGameCVars->g_cxpTankPivotRate > 0.f)
+      {
+        cxpPivot = true;
+        const float wMax = DEG2RAD(g_pGameCVars->g_cxpTankPivotRate);
+        const float accel = DEG2RAD(max(1.f, g_pGameCVars->g_cxpTankPivotAccel));
+        m_cxpPivotW = min(wMax, m_cxpPivotW + accel*deltaTime);
+        const float err = (m_cxpPivotW - abs(localW.z)) / wMax;
+        m_cxpPivotPedal = clamp_tpl(m_cxpPivotPedal + err*deltaTime, 0.f, 1.f);
+        actionPedal *= clamp_tpl(m_cxpPivotPedal + err*0.3f, 0.02f, 1.f);
+      }
     }
+  }
+
+  if (!cxpPivot)
+  {
+    m_cxpPivotW = 0.f;
+    m_cxpPivotPedal = 0.f;
   }
 
   if (!pPhysics->GetStatus(&m_vehicleStatus))
@@ -220,7 +247,23 @@ void CVehicleMovementTank::ProcessMovement(const float deltaTime)
   
   int currGear = m_vehicleStatus.iCurGear - 1; // indexing for convenience: -1,0,1,2,..
 
-  UpdateAxleFriction(m_movementAction.power, true, deltaTime);
+  // CXP_VEH 23 (21.11.2026): in reverse gear vanilla keeps the high "no throttle" axle friction, and a heavy
+  // tank cannot back up a slope. For a player: normal friction in reverse up to g_cxpTankReverseSpeed m/s,
+  // above it the high one again, so reverse stays slow.
+  bool cxpVanillaReverse = true;
+  const float cxpReverseSpeed = g_pGameCVars->g_cxpTankReverseSpeed;
+  if (!m_movementAction.isAI && cxpReverseSpeed > 0.f && m_movementAction.power < -0.01f)
+  {
+    if (localVel.y > -cxpReverseSpeed)
+      m_cxpReverseLowFric = true;
+    else if (localVel.y < -(cxpReverseSpeed + 0.5f))
+      m_cxpReverseLowFric = false;
+    cxpVanillaReverse = !m_cxpReverseLowFric;
+  }
+  else
+    m_cxpReverseLowFric = false;
+
+  UpdateAxleFriction(m_movementAction.power, cxpVanillaReverse, deltaTime);
   UpdateSuspension(deltaTime);   	
   
   float absPedal = abs(actionPedal);  

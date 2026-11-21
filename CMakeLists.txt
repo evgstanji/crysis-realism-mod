@@ -92,6 +92,10 @@ add_library(${CMAKE_PROJECT_NAME} MODULE
 	Code/Mod/CoopSoundMeter.cpp
 	Code/Mod/CoopText.cpp
 	Code/Mod/CoopWebSocket.cpp
+	Code/Mod/CXPAIFear.cpp
+	Code/Mod/CXPTankAim.cpp
+	Code/Mod/CXPVehicleArmor.cpp
+	Code/Mod/CXPVehicleFire.cpp
 	Code/Mod/CompatibilityAlienMovementController.cpp
 	Code/Mod/DebugGun.cpp
 	Code/Mod/Detonate.cpp

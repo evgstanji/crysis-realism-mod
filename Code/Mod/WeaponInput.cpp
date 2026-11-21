@@ -158,6 +158,9 @@ bool CWeapon::PreActionAttack(bool startFire)
 //--------------------------------------------------------------------
 bool CWeapon::OnActionAttack(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
+	if (activationMode == eAAM_OnRelease)
+		m_cxpTriggerReleased = true;	// CXP_IMM W15: see CSingle::CXPEmptyTrigger
+
 	if(!m_modifying)
 	{
 		if(IsTwoHand())

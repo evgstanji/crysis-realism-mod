@@ -457,8 +457,14 @@ void CVehicleWeapon::CheckForFriendlyAI(float frameTime)
 								if(isEnemy)
 								{
 									m_pLookAtEnemy = pLookAtEntity;
-									SAFE_HUD_FUNC(PlaySound(ESound_Target_Lock));
-									SAFE_HUD_FUNC(IndicateHit(true,m_pLookAtEnemy));
+									// CXP_IMM 08: the gun pointed at a manned vehicle: no beep and no outline. hud_cxpVehicleMarks 1 = as in vanilla
+									if(g_pGameCVars->hud_cxpVehicleMarks)
+									{
+										SAFE_HUD_FUNC(PlaySound(ESound_Target_Lock));
+										SAFE_HUD_FUNC(IndicateHit(true,m_pLookAtEnemy));
+									}
+									else
+										CryLogAlways("[CXP_IMM] 08 no target mark on %s", pLookAtEntity->GetName());
 								}
 							}
 						}

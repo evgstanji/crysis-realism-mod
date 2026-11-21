@@ -64,6 +64,9 @@ CPlayerRotation::CPlayerRotation( const CPlayer& player, const SActorFrameMoveme
 	m_cxpFreeAimVel = player.m_cxpFreeAimVel;
 	m_cxpFreeAimWeaponId = player.m_cxpFreeAimWeaponId;
 	m_cxpFreeAimCamPending = player.m_cxpFreeAimCamPending;
+	m_cxpRecoilHands = player.m_cxpRecoilHands;	// CXP_IMM W08
+	m_cxpRecoilShare = player.m_cxpRecoilShare;
+	m_cxpRecoilLimit = player.m_cxpRecoilLimit;
 }
 
 //------------------------------------------------------------------------
@@ -440,6 +443,91 @@ void CPlayerRotation::ProcessCXPFreeAim()
 	}
 }
 
+//------------------------------------------------------------------------
+// CXP_IMM W08 (21.11.2026): the recoil goes into the hands. The total angle stays the one CSingle::UpdateRecoil writes to
+// m_viewAnglesOffset, so the balance and the path of the bullets do not change; it is only divided. A small kick is mostly the
+// weapon moving in the view and the camera takes the rest. The weapon can go only cl_cxpRecoilHandsLimit from the centre: past
+// that all further climb goes to the camera, otherwise a long burst would carry the barrel out of the view. The division is
+// smooth (tanh), without a step. Scopes and LAW keep all of it in the camera: their frame is drawn over the screen. The free aim
+// code is not touched: its turn and this one simply add up. Returns the part of the recoil for the camera.
+Ang3 CPlayerRotation::ProcessCXPRecoilHands()
+{
+	const Ang3 total(m_player.m_viewAnglesOffset);
+
+	float share = 0.0f, limit = 0.0f;
+	const char *mode = "camera only";
+	if (g_pGameCVars->cl_cxpRecoilHands != 0 && g_pGameCVars->cl_cxpFreeAim != 0 && !gEnv->bMultiplayer
+		&& m_player.IsClient() && !m_player.IsThirdPerson()
+		&& m_player.m_stats.forceLookVector.len2() <= 0.001f && !m_player.m_linkStats.linkID && !m_stats.mountedWeaponID
+		&& m_player.GetHealth() > 0 && !(m_stats.inAir && m_stats.inZeroG) && m_stats.inFreefall.Value() == 0)
+	{
+		IItem *pItem = m_player.GetCurrentItem();
+		IWeapon *pWeapon = pItem ? pItem->GetIWeapon() : 0;
+		if (pWeapon)
+		{
+			if (pWeapon->IsZooming() || pWeapon->IsZoomed())
+			{
+				CWeapon *pCWeapon = static_cast<CWeapon *>(pWeapon);
+				CIronSight *pZoom = static_cast<CIronSight *>(pCWeapon->GetZoomMode(pCWeapon->GetCurrentZoomMode()));
+				if (pZoom && !pZoom->IsScope() && g_pGameCVars->cl_cxpFreeAimZoomLag > 0.0f)
+				{
+					share = clamp(g_pGameCVars->cl_cxpRecoilHandsShareZoom, 0.0f, 1.0f);
+					// with the magnification the same angle is bigger on the screen
+					limit = DEG2RAD(max(0.0f, g_pGameCVars->cl_cxpRecoilHandsLimitZoom)) * max(0.1f, m_params.viewFoVScale);
+					mode = "sights";
+				}
+			}
+			else
+			{
+				share = clamp(g_pGameCVars->cl_cxpRecoilHandsShare, 0.0f, 1.0f);
+				limit = DEG2RAD(max(0.0f, g_pGameCVars->cl_cxpRecoilHandsLimit));
+				mode = "no sights";
+			}
+		}
+	}
+
+	// entering or leaving the sights in the middle of a burst moves the weight between the hands and the camera smoothly
+	const float k = min(1.0f, m_frameTime * 12.0f);
+	m_cxpRecoilShare += (share - m_cxpRecoilShare) * k;
+	m_cxpRecoilLimit += (limit - m_cxpRecoilLimit) * k;
+
+	Ang3 hands(0.0f, 0.0f, 0.0f);
+	float handsLen = 0.0f;
+	const float len = cry_sqrtf(total.x * total.x + total.z * total.z);
+	if (len > 0.00001f && m_cxpRecoilShare > 0.001f && m_cxpRecoilLimit > 0.0001f)
+	{
+		handsLen = m_cxpRecoilLimit * (float)tanh(m_cxpRecoilShare * len / m_cxpRecoilLimit);
+		hands.x = total.x * handsLen / len;
+		hands.z = total.z * handsLen / len;
+	}
+	m_cxpRecoilHands = hands;
+
+	// one line per burst in the log, not more often than every 3 seconds
+	if (m_player.IsClient() && g_pGameCVars->cl_cxpRecoilHands != 0)
+	{
+		static float s_peak = 0.0f, s_peakHands = 0.0f, s_lastLog = -100.0f;
+		if (len > s_peak)
+		{
+			s_peak = len;
+			s_peakHands = handsLen;
+		}
+		else if (len <= 0.00001f && s_peak > 0.0f)
+		{
+			const float now = gEnv->pTimer->GetCurrTime();
+			if (now - s_lastLog >= 3.0f)
+			{
+				s_lastLog = now;
+				CryLogAlways("[CXP_IMM] W08 recoil peak %.1f deg = hands %.1f + camera %.1f (%s)",
+					RAD2DEG(s_peak), RAD2DEG(s_peakHands), RAD2DEG(s_peak - s_peakHands), mode);
+			}
+			s_peak = 0.0f;
+			s_peakHands = 0.0f;
+		}
+	}
+
+	return Ang3(total.x - hands.x, total.y, total.z - hands.z);
+}
+
 void CPlayerRotation::Process()
 {
 	//FUNCTION_PROFILER(GetISystem(), PROFILE_GAME);
@@ -498,7 +586,8 @@ void CPlayerRotation::Process()
 	}
 	//
 
-	m_viewQuatFinal = m_viewQuat * Quat::CreateRotationXYZ(m_player.m_viewAnglesOffset);
+	// CXP_IMM W08: the camera turns only by its part of the recoil, the weapon takes the rest
+	m_viewQuatFinal = m_viewQuat * Quat::CreateRotationXYZ(ProcessCXPRecoilHands());
 }
 
 void CPlayerRotation::Commit( CPlayer& player )
@@ -508,6 +597,9 @@ void CPlayerRotation::Commit( CPlayer& player )
 	player.m_cxpFreeAimVel = m_cxpFreeAimVel;
 	player.m_cxpFreeAimWeaponId = m_cxpFreeAimWeaponId;
 	player.m_cxpFreeAimCamPending = m_cxpFreeAimCamPending;
+	player.m_cxpRecoilHands = m_cxpRecoilHands;	// CXP_IMM W08
+	player.m_cxpRecoilShare = m_cxpRecoilShare;
+	player.m_cxpRecoilLimit = m_cxpRecoilLimit;
 	player.m_baseQuat = m_baseQuat.GetNormalized();
 	player.m_viewQuat = m_viewQuat.GetNormalized();
 

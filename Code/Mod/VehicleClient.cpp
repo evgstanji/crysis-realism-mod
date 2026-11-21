@@ -21,6 +21,7 @@ History:
 #include "Weapon.h"
 #include "Player.h"
 #include "HUD/HUD.h"
+#include "CXPTankAim.h"	// CXP_VEH 12-15: the turret catches up with the look
 
 #define VEHICLE_GAMEPAD_DEADZONE 0.2f
 //------------------------------------------------------------------------
@@ -106,6 +107,18 @@ void CVehicleClient::OnAction(IVehicle* pVehicle, EntityId actorId, const Action
   TActionNameIdMap::const_iterator ite = m_actionNameIds.find(actionId);
 	if (ite == m_actionNameIds.end())
     return;
+
+	// CXP_VEH 12-15: with the tank aim on, the mouse turns the look (the turret catches up in
+	// PreUpdate) and the wheel zooms; these actions do not reach the vehicle then
+	{
+		float cxpValue = value;
+		if (ite->second == eVAI_RotatePitch && g_pGameCVars->cl_invertMouse)
+			cxpValue = -value;
+		const bool cxpZoom = (ite->second == eVAI_ZoomIn || ite->second == eVAI_ZoomOut);
+		if (!(cxpZoom && SAFE_HUD_FUNC_RET(GetModalHUD())) &&
+			CXPTankAim::OnVehicleAction(pVehicle, actorId, ite->second, activationMode, cxpValue))
+			return;
+	}
 
 	switch (ite->second)
   {
@@ -295,6 +308,10 @@ void CVehicleClient::OnAction(IVehicle* pVehicle, EntityId actorId, const Action
 
 void CVehicleClient::PreUpdate(IVehicle* pVehicle, EntityId actorId)
 {
+	// CXP_VEH 12-15: the turret drive of the tank aim; the gamepad then turns the look, not the turret
+	if (CXPTankAim::PreUpdate(pVehicle, actorId, m_xiRotation.x*gEnv->pTimer->GetFrameTime()*30.0f, m_xiRotation.y*gEnv->pTimer->GetFrameTime()*30.0f))
+		return;
+
 	// Controller framerate compensation needs frame time! 
 	// The constant is to compensate for small frame time values.
 	if(fabsf(m_xiRotation.x) > 0.001)
@@ -312,6 +329,8 @@ void CVehicleClient::OnEnterVehicleSeat(IVehicleSeat* pSeat)
 {
 	m_bMovementFlagRight=m_bMovementFlagLeft=m_bMovementFlagForward=m_bMovementFlagBack=false;
   m_fLeftRight = m_fForwardBackward = 0.f;
+
+	CXPTankAim::OnEnterSeat(pSeat);	// CXP_VEH 12-15
 
 	IVehicle* pVehicle = pSeat->GetVehicle();
 	assert(pVehicle);
@@ -355,6 +374,8 @@ void CVehicleClient::OnEnterVehicleSeat(IVehicleSeat* pSeat)
 //------------------------------------------------------------------------
 void CVehicleClient::OnExitVehicleSeat(IVehicleSeat* pSeat)
 {
+	CXPTankAim::OnExitSeat(pSeat);	// CXP_VEH 12-15
+
 	if(pSeat && pSeat->IsDriver())
 	{
 		m_bMovementFlagRight=m_bMovementFlagLeft=m_bMovementFlagForward=m_bMovementFlagBack=false;

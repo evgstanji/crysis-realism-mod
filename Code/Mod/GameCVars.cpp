@@ -148,6 +148,9 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_ironSightSpeedScale", &g_ironSightSpeedScale, 0.75f, 0, "CXP: movement speed multiplier while aiming (iron sight and scopes). 0.35 = vanilla");
 	// CXP: потолок осколков на один взрыв (сколько выпускать - блок <fragments> в XML патрона). 0 = без ограничения
 	pConsole->Register("g_fragmentsMaxCount", &g_fragmentsMaxCount, 0, 0, "CXP: max fragments spawned by one explosion (count is set in ammo XML <fragments>). 0 = no limit");
+	// CXP_WPN_07: разлёт осколков, действует со следующего взрыва
+	pConsole->Register("g_cxpFragSpread", &g_cxpFragSpread, 1.0f, 0, "CXP: fragments of explosions: multiplier of the spread strength from <fragments> in the ammo XML. 0 = even in all directions, 1 = as in the XML, 2 = twice as uneven");
+	pConsole->Register("g_cxpFragLog", &g_cxpFragLog, 1, 0, "CXP: 1 = print to the console at every explosion: ammo, fragments, regions and the share of fragments in each");
 	pConsole->Register("g_cxpVehicleDamageLog", &g_cxpVehicleDamageLog, 1, 0, "CXP: 1 = log which vehicle component took how much damage from every hit and explosion");
 	pConsole->Register("g_cxpCoopDifficulty", &g_cxpCoopDifficulty, 4, 0, "CXP coop: difficulty of a co-op level (1 easy .. 4 Delta = Config/diff_bauer.cfg with the CXP suit); applied when the level loads");
 	// CXP: щелчок пролетающей пули (20.11.2026)
@@ -172,13 +175,93 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("cl_cxpFreeAimZoomLag", &cl_cxpFreeAimZoomLag, 3.0f, 0, "CXP: free aim in the sights - how far the sight may lag behind the centre of the view, degrees without magnification");
 	// CXP: проверка A/B веса стволов (20.11.2026: «калаш ощущается намного легче SCAR и дробовика»)
 	pConsole->Register("cl_cxpWeightTest", &cl_cxpWeightTest, 3, 0, "CXP: A/B test of weapon weight, read by CXP_Loadout.lua - 1: the same free aim time (arms and sight) for every weapon in any suit mode, 2: the same old weapon sway for every weapon in any suit mode, 3: both, 0: by weapon weight as usual");
+	pConsole->Register("g_cxpAIFear", &g_cxpAIFear, 1, 0, "CXP: 1 = AI soldiers' fear: enemy bullets passing by, wounds, deaths of comrades nearby and explosions widen their shot spread (g_cxpAIFearSpread)");
+	pConsole->Register("g_cxpAIFearSpread", &g_cxpAIFearSpread, 4.0f, 0, "CXP: AI shot spread at fear 100, degrees (full width); a calm soldier has none");
+	pConsole->Register("g_cxpAIFearHalfLife", &g_cxpAIFearHalfLife, 20.0f, 0, "CXP: AI fear halves in this many seconds");
+	pConsole->Register("g_cxpAIAreaFire", &g_cxpAIAreaFire, 3.0f, 0, "CXP: area fire - a soldier shooting at a target he no longer sees aims at random points of a circle around the place he saw it last; the circle grows up to this radius, m (0 = off)");
+	pConsole->Register("g_cxpAIAreaFireGrow", &g_cxpAIAreaFireGrow, 1.5f, 0, "CXP: area fire - how fast the circle grows after the target is lost, m/s (it starts at 1 m)");
+	pConsole->Register("g_cxpAIFearDebug", &g_cxpAIFearDebug, 0, 0, "CXP: 1 = show fear and spread above AI soldiers");
+	pConsole->Register("g_cxpAIFearHide", &g_cxpAIFearHide, 60.0f, 0, "CXP: at this fear an AI soldier runs to the nearest cover, lies down and holds there; back to the fight below half of it (0 = off)");
+	pConsole->Register("g_cxpAIFearUnseen", &g_cxpAIFearUnseen, 2.0f, 0, "CXP: bullets and wounds from a shooter the AI soldier does not see scare this many times more");
+	pConsole->Register("g_cxpAIFlank", &g_cxpAIFlank, 1, 0, "CXP: 1 = an AI soldier who has been firing at a spot where he no longer sees the target for 5 s moves to cover left or right of it (half of them left, half right), at most every 15 s");
+	pConsole->Register("g_cxpAIAimError", &g_cxpAIAimError, 1.5f, 0, "CXP: AI aiming error in degrees, full width (x0.25 sniper rifle, x1.6 pistol). Crytek's own miss is in metres: huge at 3 m, nothing at 100 m. 0 = off");
+	pConsole->Register("g_cxpAICloseAim", &g_cxpAICloseAim, 12.0f, 0, "CXP: closer than this (m) an AI soldier aims straight at the chest of a target he sees. 0 = off");
+	pConsole->Register("g_cxpAISnapFire", &g_cxpAISnapFire, 1, 0, "CXP: 1 = an AI soldier who sees an enemy closer than 25 m opens fire at once instead of finishing his current action");
+	pConsole->Register("g_cxpAIHunt", &g_cxpAIHunt, 1, 0, "CXP: 1 = an AI soldier who lost the target and stands still goes to the last place he saw it");
+	pConsole->Register("g_cxpAIFearPanic", &g_cxpAIFearPanic, 95.0f, 0, "CXP: at this fear an AI soldier panics: a wild burst, a run to the nearest cover or down on the ground, then stays down until fear drops by 20 (twice as slowly). At most half of a squad. 0 = off");
+	pConsole->Register("g_cxpAIRadio", &g_cxpAIRadio, 1, 0, "CXP: 1 = an AI soldier who has seen the target for 1.5 s reports its position to the 5 nearest soldiers within g_cxpAIRadioDist");
+	pConsole->Register("g_cxpAIRadioDist", &g_cxpAIRadioDist, 50.0f, 0, "CXP: radius of that report, metres");
+	pConsole->Register("g_cxpAICloseFire", &g_cxpAICloseFire, 12.0f, 0, "CXP: closer than this (m) an AI soldier fires in Crytek direct mode, without aiming and deliberate misses. 0 = off");
+	pConsole->Register("g_cxpCorpseNoCollide", &g_cxpCorpseNoCollide, 1, 0, "CXP: 1 = a corpse at rest does not collide with living characters, so soldiers do not stumble over it");
+	pConsole->Register("g_cxpAICoverFireMax", &g_cxpAICoverFireMax, 15.0f, 0, "CXP: an AI soldier fires at a spot where he no longer sees the target for this many seconds, then holds fire until he sees it again. 0 = no limit (Delta stretches it 40 times)");
+	pConsole->Register("g_cxpAIGrenadeDodge", &g_cxpAIGrenadeDodge, 1, 0, "CXP: 1 = an AI soldier with a player grenade in plain view within 10 m stops firing and runs");
+	pConsole->Register("g_cxpAIDebugLog", &g_cxpAIDebugLog, 1, 0, "CXP: 1 = log AI soldiers within 80 m of the player: seeing and losing the target, time to open fire, decision changes (goal pipe), bursts, running speed, stance ([CXP_AI_T] lines)");
+	pConsole->Register("g_cxpAIFearSupport", &g_cxpAIFearSupport, 1, 0, "CXP: 1 = friends nearby (soldiers, nanosuits, manned vehicles) soften indirect fear: bullets and explosions near an AI soldier, deaths of comrades");
 	pConsole->Register("cl_cxpFreeAimDebug", &cl_cxpFreeAimDebug, 1, 0,"CXP: free aim - 1 = log mode changes with the current settings and how far the weapon went past the edge on every turn");
+	// CXP_IMM 03 (21.11.2026): weapon feel, _staging\immersion\03_weapon_feel
+	pConsole->Register("cl_cxpRecoilHands", &cl_cxpRecoilHands, 1, 0, "CXP: recoil. 1 = the weapon takes the kick first and the camera the rest (the total angle and the bullets stay the same), 0 = all in the camera, as before");
+	pConsole->Register("cl_cxpRecoilHandsShare", &cl_cxpRecoilHandsShare, 0.75f, 0, "CXP: recoil without the sights - share of a small kick the weapon takes, 0..1");
+	pConsole->Register("cl_cxpRecoilHandsShareZoom", &cl_cxpRecoilHandsShareZoom, 0.5f, 0, "CXP: recoil in the iron sights and the reflex sight - share of a small kick the weapon takes, 0..1 (scopes and LAW keep it all in the camera)");
+	pConsole->Register("cl_cxpRecoilHandsLimit", &cl_cxpRecoilHandsLimit, 4.0f, 0, "CXP: recoil without the sights - how far the weapon may go from the centre of the view, degrees; the rest goes to the camera");
+	pConsole->Register("cl_cxpRecoilHandsLimitZoom", &cl_cxpRecoilHandsLimitZoom, 2.0f, 0, "CXP: recoil in the sights - how far the weapon may go from the centre of the view, degrees; the rest goes to the camera");
+	pConsole->Register("g_cxpAutoReload", &g_cxpAutoReload, 2, 0, "CXP: empty magazine of the player's hand weapon. 0 = dry click, only R reloads; 1 = automatic reload as in vanilla; 2 = dry click, the next trigger press or R reloads");
+	pConsole->Register("cl_cxpReadyPose", &cl_cxpReadyPose, 1, 0, "CXP: 1 = low ready without the sights (the weapon is drawn lower and closer to the centre, the bullets are not affected), 0 = as in vanilla");
+	pConsole->Register("cl_cxpReadyRight", &cl_cxpReadyRight, -0.06f, 0, "CXP: low ready, rifle hold - shift to the right in metres (minus = to the centre)");
+	pConsole->Register("cl_cxpReadyUp", &cl_cxpReadyUp, -0.04f, 0, "CXP: low ready, rifle hold - shift up in metres (minus = lower)");
+	pConsole->Register("cl_cxpReadyFront", &cl_cxpReadyFront, 0.0f, 0, "CXP: low ready, rifle hold - shift forward in metres (minus = closer to the body)");
+	pConsole->Register("cl_cxpReadyPistolRight", &cl_cxpReadyPistolRight, -0.10f, 0, "CXP: low ready, pistol (two hands on the centre line of the body) - shift to the right in metres");
+	pConsole->Register("cl_cxpReadyPistolUp", &cl_cxpReadyPistolUp, -0.05f, 0, "CXP: low ready, pistol - shift up in metres");
+	pConsole->Register("cl_cxpReadyPistolFront", &cl_cxpReadyPistolFront, -0.02f, 0, "CXP: low ready, pistol - shift forward in metres");
+	pConsole->Register("cl_cxpReadyYaw", &cl_cxpReadyYaw, 0.0f, 0, "CXP: low ready - turn of the muzzle, degrees, plus = to the right");
+	pConsole->Register("cl_cxpReadyPitch", &cl_cxpReadyPitch, 0.0f, 0, "CXP: low ready - turn of the muzzle, degrees, plus = up");
+	pConsole->Register("cl_cxpReadyFire", &cl_cxpReadyFire, 0.4f, 0, "CXP: how much of the low ready shift is left while firing: 0 = fully at the shoulder, 1 = stays low");
+	pConsole->Register("cl_cxpReadyHold", &cl_cxpReadyHold, 1.5f, 0, "CXP: seconds after the last shot before the weapon goes back to low ready");
+	pConsole->Register("cl_cxpCasingSound", &cl_cxpCasingSound, 1, 0, "CXP: sound of the spent casing on the surface under the player. 0 = off, 1 = rifles, pistol, SMG, Hurricane, 2 = the shotgun too");
+	pConsole->Register("cl_cxpMuzzleSmoke", &cl_cxpMuzzleSmoke, 1, 0, "CXP: 1 = a wisp of smoke from the hot barrel after a burst, 0 = as in vanilla");
+	pConsole->Register("cl_cxpMuzzleSmokeShots", &cl_cxpMuzzleSmokeShots, 6, 0, "CXP: rounds in a row an automatic weapon must fire for the smoke from the barrel");
+	// CXP_VEH (21.11.2026): vehicles - driving, tank aim, zoom, armour (_staging\vehicles\02_pack_02-19)
+	pConsole->Register("g_cxpVehPlayerTweaks", &g_cxpVehPlayerTweaks, 1, 0, "CXP: 1 = the 'player' tweak group of land vehicles applies (heavier driving of US_tank, Asian_tank, US_apc); 0 = vanilla handling for comparison - takes effect when you get in next time");
+	pConsole->Register("g_cxpVehDriveLog", &g_cxpVehDriveLog, 1, 0, "CXP: 1 = when a player takes the wheel, log the driving values in effect: [CXP_VEH] drive ...");
+	pConsole->Register("cl_cxpTankAim", &cl_cxpTankAim, 1, 0, "CXP: 1 = tank aim (US_tank, Asian_tank, driver seat): the mouse turns the look, the turret and the gun catch up, the shot goes along the barrel; 0 = vanilla");
+	pConsole->Register("cl_cxpTankAimYawSpeed", &cl_cxpTankAimYawSpeed, 12.0f, 0, "CXP: tank aim - turret speed, deg/s (the XML of the tank may limit it lower)");
+	pConsole->Register("cl_cxpTankAimYawAccel", &cl_cxpTankAimYawAccel, 15.0f, 0, "CXP: tank aim - turret acceleration and braking, deg/s^2");
+	pConsole->Register("cl_cxpTankAimPitchSpeed", &cl_cxpTankAimPitchSpeed, 6.0f, 0, "CXP: tank aim - gun elevation speed, deg/s");
+	pConsole->Register("cl_cxpTankAimPitchAccel", &cl_cxpTankAimPitchAccel, 12.0f, 0, "CXP: tank aim - gun elevation acceleration and braking, deg/s^2");
+	pConsole->Register("cl_cxpTankAimStab", &cl_cxpTankAimStab, 1, 0, "CXP: tank aim - 1 = the look holds its direction in the world when the hull turns (the turret follows it, like a stabiliser); 0 = the look turns with the hull");
+	pConsole->Register("cl_cxpTankAimEyeUp", &cl_cxpTankAimEyeUp, 1.5f, 0, "CXP: tank aim - 1st person camera this many metres above the turret centre and 0.5 m left of it, it turns in place; 0 = the vanilla gun sight place (moves with the gun)");
+	pConsole->Register("cl_cxpTankAim3pDist", &cl_cxpTankAim3pDist, 9.0f, 0, "CXP: tank aim - 3rd person camera distance from the turret, m; the mouse wheel changes it from 5 to 20");
+	pConsole->Register("cl_cxpTankAimMarker", &cl_cxpTankAimMarker, 1, 0, "CXP: tank aim - 1 = a '+' shows where the barrel points (green when it is on the point you look at) and a faint 'o' where you look while the barrel catches up; 2 = only the '+'; 0 = nothing");
+	// CXP_VEH 22-25 (21.11.2026, _staging\vehicles\03_heavy_tank)
+	pConsole->Register("cl_cxpTankHideSight", &cl_cxpTankHideSight, 1, 0, "CXP: tank aim - 1 = the old big sight of the tank is not drawn; 0 = it is back");
+	pConsole->Register("g_cxpTankPivotRate", &g_cxpTankPivotRate, 18.0f, 0, "CXP: a player turning a tank on the spot (A/D without W/S): top yaw rate, deg/s; 0 = vanilla, full throttle at once");
+	pConsole->Register("g_cxpTankPivotAccel", &g_cxpTankPivotAccel, 12.0f, 0, "CXP: a player turning a tank on the spot: how fast the yaw rate is reached, deg/s^2 (smaller = heavier)");
+	pConsole->Register("g_cxpTankReverseSpeed", &g_cxpTankReverseSpeed, 5.0f, 0, "CXP: a player reversing a tank: normal axle friction up to this speed, m/s, the high one above it; 0 = vanilla (the high friction all the time, a heavy tank cannot back up a slope)");
+	pConsole->Register("cl_cxpVehicleZoom", &cl_cxpVehicleZoom, 1, 0, "CXP: zoom in vehicles, only narrows the view: the weapon zoom of a seat reaches the camera; with the tank aim the mouse wheel gives 1x / 2.5x / 5x in 1st person");
+	pConsole->Register("g_cxpVehicleArmor", &g_cxpVehicleArmor, 2, 0, "CXP: vehicle armour (Scripts/Entities/Vehicles/CXP_VehicleArmor.xml): 0 = off, 1 = log only ([CXP_VEH] armor ...), 2 = apply - a shell or rocket that does not pierce barely hurts the hull, tracks and wheels still take it");
+	// CXP_VEH 31-34 (21.11.2026, _staging\vehicles\04_armor_crew)
+	pConsole->Register("g_cxpVehiclePlates", &g_cxpVehiclePlates, 1, 0, "CXP: tank armour: 1 = real plates from the models (slopes, turret wedge), 0 = the old box with one thickness per side");
+	pConsole->Register("g_cxpVehicleCrew", &g_cxpVehicleCrew, 1, 0, "CXP: crew death from penetration: 0 = off, 1 = the Gauss and the tank shell: a round that pierces does not blow the vehicle up, its fragments hit the people inside");
+	pConsole->Register("g_cxpVehicleCrewThin", &g_cxpVehicleCrewThin, 0.03f, 0, "CXP: share of the fragments when a round only went through the thin sheet of a vehicle without armour and missed the engine: 0.03 = realistic, it kills who is on its line and a few around it; 1 = all of them");
+	pConsole->Register("g_cxpVehicleCrewDrop", &g_cxpVehicleCrewDrop, 3.0f, 0, "CXP: inside a vehicle a fragment loses damage this many times sooner, the engine block and the walls catch it: 3 = realistic, deadly in the cab and harmless from 5.6 m; 1 = open cone; the core is not affected");
+	pConsole->Register("g_cxpVehicleFire", &g_cxpVehicleFire, 1, 0, "CXP: vehicle fire: 1 = a blast on a fuel tank sets the vehicle on fire, the fire burns modules and may reach the engine, the crew bails out, a round through the ammo rack blows it up; 0 = fuel tanks as in vanilla");
+	// CXP_VEH 39-44 (21.11.2026, _staging\vehicles\06_fire_stages)
+	pConsole->Register("g_cxpVehicleOut", &g_cxpVehicleOut, 1, 0, "CXP: a vehicle that had a crew counts as destroyed for the missions when nobody is alive inside, the crew bails out, the engine or the ammunition burns: 1 = on, 0 = only a real destruction counts");
+	pConsole->Register("g_cxpVehicleFireStages", &g_cxpVehicleFireStages, 1, 0, "CXP: the fire grows: outer tank, inner tanks, ammunition, a stronger fire: 1 = on, 0 = the fire of package 05");
+	pConsole->Register("g_cxpVehicleCookoff", &g_cxpVehicleCookoff, 1, 0, "CXP: ammunition: 1 = a hit blows it up with a chance, else it burns with a column of flame, a fire may set it off; 0 = a hit on the rack blows the vehicle up at once");
+	pConsole->Register("g_cxpVehicleToss", &g_cxpVehicleToss, 1, 0, "CXP: the blast of the ammunition throws the turret up: 1 = on, 0 = off");
+	pConsole->Register("g_cxpVehiclePanels", &g_cxpVehiclePanels, 1, 0, "CXP: US_tank: the rack goes out through the blow-out panels, the tank is knocked out: 1 = on, 0 = it blows up like the others");
+	pConsole->Register("g_cxpTankAIAim", &g_cxpTankAIAim, 1, 0, "CXP: bots in vehicles aim the cannon at the hull of a vehicle and lead it: 1 = on, 0 = vanilla (they aim at the ground point under it)");
+	pConsole->Register("g_cxpTankAIError", &g_cxpTankAIError, 0.8f, 0, "CXP: error of that aim, degrees of full width (0.8 = about 1.4 m each way at 200 m)");
+	pConsole->Register("cl_cxpTankDeathCam", &cl_cxpTankDeathCam, 1, 0, "CXP: the driver died in the tank: 1 = the camera stays where it was and the old sight stays hidden, 0 = the vanilla view of the wreck");
 	// CXP: флаг для CXP_Loadout.lua: переменные свободного прицела есть в этой DLL - писать их можно
 	// (DLL без них - Lua их не трогает, иначе журнал сыпал бы предупреждениями). В коопе Lua пишет их
 	// только для своего игрока: на хосте - из Player.Server:OnUpdate, на клиенте - из
 	// CXP_SuitLogic:UpdateClientModeVisuals; сервер их не рассылает (VF_NOT_NET_SYNCED ниже).
 	if (gEnv->pScriptSystem)
 		gEnv->pScriptSystem->SetGlobalValue("CXP_FREE_AIM", true);
+	// CXP_IMM W18, W19: the gear and weapon sounds in Lua (CXP_WeaponFeel.lua) work only with this DLL
+	if (gEnv->pScriptSystem)
+		gEnv->pScriptSystem->SetGlobalValue("CXP_WEAPON_FEEL", true);
 
 
 
@@ -434,6 +517,13 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("hud_showBigVehicleReload", &hud_showBigVehicleReload, 0, 0, "Enables an additional reload bar around the crosshair in big vehicles.");
 	pConsole->Register("hud_radarScanningDelay", &hud_binocsScanningDelay, 0.55f, VF_CHEAT, "Defines the delay in seconds the binoculars take to scan an object.");
 	pConsole->Register("hud_binocsScanningWidth", &hud_binocsScanningWidth, 0.3f, VF_CHEAT, "Defines the width/height in which the binocular raycasts are offset from the center to scan objects.");
+	// CXP_IMM (21.11.2026), _staging\immersion\02_hud_pack
+	pConsole->Register("hud_cxpMapFix", &hud_cxpMapFix, 1, 0, "CXP: 1 = the M map and the binocular rangefinder keep working although the radar Flash is removed, 0 = they stay frozen as before");
+	pConsole->Register("hud_cxpMapEnemies", &hud_cxpMapEnemies, 0, 0, "CXP: 0 = hostile soldiers and vehicles with a hostile driver are not shown on the M map, 1 = as in vanilla");
+	pConsole->Register("hud_cxpBinocularScan", &hud_cxpBinocularScan, 0, 0, "CXP: binoculars. 0 = zoom and rangefinder only, 1 = they tag enemies and outline them in one colour while in clear view, 2 = as in vanilla (alert colours, through cover)");
+	pConsole->Register("hud_cxpTutorialHints", &hud_cxpTutorialHints, 0, 0, "CXP: 0 = no tutorial hints and no 'lower the difficulty' hint on the screen, 1 = as in vanilla");
+	pConsole->Register("hud_cxpAmmoPickupInfo", &hud_cxpAmmoPickupInfo, 0, 0, "CXP: 0 = no '+30 rounds' popup when ammo is picked up (the 'ammo full' text stays), 1 = as in vanilla");
+	pConsole->Register("hud_cxpVehicleMarks", &hud_cxpVehicleMarks, 0, 0, "CXP: 0 = no target beep and outline, no hit mark and no damage arcs on the vehicle HUD, 1 = as in vanilla");
 
 	// Controller aim helper cvars
 	pConsole->Register("aim_assistSearchBox", &aim_assistSearchBox, 100.0f, 0, "The area autoaim looks for enemies within");

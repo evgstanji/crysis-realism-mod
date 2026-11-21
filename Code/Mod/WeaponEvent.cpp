@@ -74,7 +74,17 @@ void CWeapon::OnShoot(EntityId shooterId, EntityId ammoId, IEntityClass* pAmmoTy
 			if(pSuit)
 			{
 				if (pSuit->GetMode() == NANOMODE_STRENGTH && !IsMounted())
+				{
+					// CXP_WPN_04: один раз за запуск - какой ценой реально стреляет "Сила"
+					static bool s_cxpStrengthCostLogged = false;
+					if (!s_cxpStrengthCostLogged)
+					{
+						s_cxpStrengthCostLogged = true;
+						CryLogAlways("[CXP_WPN] Strength shot: weapon %s, energy cost per shot %.3f (g_suitRecoilEnergyCost), suit energy %.1f",
+							GetEntity()->GetClass()->GetName(), g_pGameCVars->g_suitRecoilEnergyCost, pSuit->GetSuitEnergy());
+					}
 					pSuit->SetSuitEnergy(pSuit->GetSuitEnergy()-g_pGameCVars->g_suitRecoilEnergyCost);
+				}
 				else if(pSuit->GetMode() == NANOMODE_CLOAK)
 					pSuit->SetSuitEnergy(0.0f);
 			}

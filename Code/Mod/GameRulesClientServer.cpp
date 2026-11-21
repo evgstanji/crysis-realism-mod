@@ -30,7 +30,10 @@ History:
 
 #include "Weapon.h"
 #include "WeaponSystem.h"
+#include "CXPVehicleArmor.h"	// CXP_VEH 18-19: vehicle armour (g_cxpVehicleArmor)
+#include "CXPVehicleFire.h"	// CXP_VEH 36: a blast can reach the inner fuel tank of a car
 #include "Projectile.h"	// CXP: CProjectile::IsFragment в ServerHit
+#include "CXPAIFear.h"	// CXP: страх солдат ИИ - ранения, гибель товарищей, взрывы
 
 // CXP: журнал урона технике (g_cxpVehicleDamageLog): снимок урона узлов машины до попадания
 // или взрыва и строка в журнал после - какой узел (Hull, Engine, wheel1...) сколько получил
@@ -375,8 +378,14 @@ void CGameRules::ProcessServerHit(HitInfo &hitInfo)
 
 	if (ok)
 	{
+		// CXP: страх солдат ИИ - здоровье цели до и после попадания
+		CActor *pCXPFearTarget = hitInfo.targetId ? GetActorByEntityId(hitInfo.targetId) : 0;
+		float cxpHealthBefore = pCXPFearTarget ? (float)pCXPFearTarget->GetHealth() : 0.0f;
+
 		CreateScriptHitInfo(m_scriptHitInfo, hitInfo);
 		CallScript(m_serverStateScript, "OnHit", m_scriptHitInfo);
+		if (pCXPFearTarget)
+			CXPAIFear::OnActorHit(hitInfo.targetId, hitInfo.shooterId, cxpHealthBefore, (float)pCXPFearTarget->GetHealth(), (float)pCXPFearTarget->GetMaxHealth());
 
 		// call hit listeners if any
 		if (m_hitListeners.empty() == false)
@@ -529,6 +538,167 @@ void CGameRules::CullEntitiesInExplosion(const ExplosionInfo &explosionInfo)
 }
 
 //------------------------------------------------------------------------
+// CXP_WPN_05: патрон, от которого этот взрыв (по effect_class)
+static const SAmmoParams *CXP_ExplosionAmmo(const ExplosionInfo &explosionInfo)
+{
+	if (explosionInfo.effect_class.empty())
+		return 0;
+
+	IEntityClass *pClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(explosionInfo.effect_class.c_str());
+	return pClass ? g_pGame->GetWeaponSystem()->GetAmmoParams(pClass) : 0;
+}
+
+//------------------------------------------------------------------------
+// CXP_WPN_04: звук удара из XML патрона: <explosion> sound, у удара за стеной (взрыв с конусом) -
+// <wall_blast> sound. Играется здесь, потому что ClientExplosion приходит всем клиентам,
+// а у взрыва с заданным эффектом ProcessExplosionMaterialFX звука не даёт.
+static void CXP_PlayExplosionSound(const ExplosionInfo &explosionInfo)
+{
+	if (!gEnv->pSoundSystem)
+		return;
+
+	const SAmmoParams *pAmmo = CXP_ExplosionAmmo(explosionInfo);
+	if (!pAmmo)
+		return;
+
+	const char *name = 0;
+	if (explosionInfo.angle > 0.0f)
+		name = pAmmo->pWallBlast ? pAmmo->pWallBlast->sound.c_str() : 0;
+	else
+		name = pAmmo->pExplosion ? pAmmo->pExplosion->sound.c_str() : 0;
+	if (!name || !name[0])
+		return;
+
+	_smart_ptr<ISound> pSound = gEnv->pSoundSystem->CreateSound(name, FLAG_SOUND_DEFAULT_3D);
+	if (pSound)
+	{
+		pSound->SetSemantic(eSoundSemantic_Explosion);
+		pSound->SetPosition(explosionInfo.pos);
+		pSound->Play();
+	}
+}
+
+//------------------------------------------------------------------------
+// CXP_WPN_05: след удара. Поверхность ищется лучом от точки взрыва навстречу его направлению:
+// у основного взрыва это лицевая сторона стены, у взрыва за стеной - задняя. На людях и технике следа нет.
+static void CXP_SpawnExplosionDecal(const ExplosionInfo &explosionInfo, const char *material, float size, float lifetime)
+{
+	if (!material || !material[0] || size <= 0.0f)
+		return;
+
+	const Vec3 rayDir = -explosionInfo.dir.GetNormalizedSafe(Vec3(0.0f, 0.0f, 1.0f));
+	ray_hit hit;
+	if (gEnv->pPhysicalWorld->RayWorldIntersection(explosionInfo.pos, rayDir * 0.6f, ent_static|ent_terrain|ent_rigid|ent_sleeping_rigid,
+		rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1) <= 0 || !hit.pCollider)
+		return;
+
+	const int colliderType = hit.pCollider->GetType();
+	if (colliderType == PE_LIVING || colliderType == PE_ARTICULATED)
+		return;
+
+	IEntity *pEntity = gEnv->pEntitySystem->GetEntityFromPhysics(hit.pCollider);
+	if (pEntity && g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(pEntity->GetId()))
+		return;
+
+	CryEngineDecalInfo decal;
+	decal.vPos = hit.pt;
+	decal.vNormal = hit.n;
+	decal.fSize = size;
+	decal.fLifeTime = lifetime;
+	decal.fAngle = Random(0.0f, 360.0f);
+	decal.vHitDirection = rayDir;
+	decal.bSkipOverlappingTest = true;	// следы от разных выстрелов не вытесняют друг друга
+	strncpy(decal.szMaterialName, material, sizeof(decal.szMaterialName) - 1);
+	if (IRenderNode *pRenderNode = (IRenderNode *)hit.pCollider->GetForeignData(PHYS_FOREIGN_ID_STATIC))
+		decal.ownerInfo.pRenderNode = pRenderNode;
+	else if (pEntity)
+	{
+		IEntityRenderProxy *pRenderProxy = (IEntityRenderProxy *)pEntity->GetProxy(ENTITY_PROXY_RENDER);
+		if (pRenderProxy)
+			decal.ownerInfo.pRenderNode = pRenderProxy->GetRenderNode();
+	}
+	gEnv->p3DEngine->CreateDecal(decal);
+}
+
+//------------------------------------------------------------------------
+// CXP_WPN_05: следы на обеих сторонах стены и дым за ней. Всё из XML патрона, у всех клиентов.
+// У взрыва с заданным эффектом ProcessExplosionMaterialFX выходит сразу, поэтому следов из таблицы
+// материалов (bulletimpacts) у Гаусса не бывает.
+static void CXP_ExplosionMarks(const ExplosionInfo &explosionInfo)
+{
+	const SAmmoParams *pAmmo = CXP_ExplosionAmmo(explosionInfo);
+	if (!pAmmo)
+		return;
+
+	if (explosionInfo.angle > 0.0f)
+	{
+		const SWallBlastParams *pBlast = pAmmo->pWallBlast;
+		if (!pBlast)
+			return;
+		CXP_SpawnExplosionDecal(explosionInfo, pBlast->decal.c_str(), pBlast->decalSize, pBlast->decalLifetime);
+		if (!pBlast->smokeEffect.empty())
+		{
+			if (IParticleEffect *pSmoke = gEnv->p3DEngine->FindParticleEffect(pBlast->smokeEffect.c_str()))
+				pSmoke->Spawn(true, IParticleEffect::ParticleLoc(explosionInfo.pos, explosionInfo.dir, pBlast->smokeScale));
+		}
+	}
+	else if (pAmmo->pExplosion)
+		CXP_SpawnExplosionDecal(explosionInfo, pAmmo->pExplosion->decal.c_str(), pAmmo->pExplosion->decalSize, pAmmo->pExplosion->decalLifetime);
+}
+
+//------------------------------------------------------------------------
+// CXP_WPN_05: вспышка экрана: яркость поднимается сразу и за screen_flash_time возвращается к прежней.
+// Не через бленды CScreenEffects: они сбрасываются при смерти и загрузке, и экран остался бы засвеченным.
+// Гасит её CXP_UpdateScreenFlash из CGameRules::Update.
+static float s_cxpFlashLeft = 0.0f;
+static float s_cxpFlashTime = 0.0f;
+static float s_cxpFlashBase = 1.0f;
+static float s_cxpFlashPeak = 1.0f;
+
+void CXP_UpdateScreenFlash(float frameTime)
+{
+	if (s_cxpFlashLeft <= 0.0f)
+		return;
+
+	s_cxpFlashLeft -= frameTime;
+	const float k = max(0.0f, s_cxpFlashLeft / s_cxpFlashTime);
+	gEnv->p3DEngine->SetPostEffectParam("Global_User_Brightness", s_cxpFlashBase + (s_cxpFlashPeak - s_cxpFlashBase) * k);
+}
+
+static void CXP_ExplosionScreenFlash(const ExplosionInfo &explosionInfo, const Vec3 &eyePos)
+{
+	const SAmmoParams *pAmmo = CXP_ExplosionAmmo(explosionInfo);
+	const SExplosionParams *pParams = pAmmo ? pAmmo->pExplosion : 0;
+	if (!pParams || pParams->screenFlash <= 0.0f || pParams->screenFlashRadius <= 0.0f)
+		return;
+
+	const Vec3 toEye = eyePos - explosionInfo.pos;
+	const float dist = toEye.len();
+	if (dist >= pParams->screenFlashRadius)
+		return;
+
+	// удар за стеной тому, кто смотрит на стену с другой стороны, не виден
+	ray_hit hit;
+	if (gEnv->pPhysicalWorld->RayWorldIntersection(explosionInfo.pos, toEye, ent_static|ent_terrain,
+		rwi_stop_at_pierceable|rwi_colltype_any, &hit, 1) > 0)
+		return;
+
+	if (s_cxpFlashLeft <= 0.0f)
+	{
+		float current = 1.0f;
+		gEnv->p3DEngine->GetPostEffectParam("Global_User_Brightness", current);
+		s_cxpFlashBase = current > 0.01f ? current : 1.0f;
+	}
+	const float strength = pParams->screenFlash * (1.0f - dist / pParams->screenFlashRadius);
+	s_cxpFlashPeak = s_cxpFlashBase + strength;
+	s_cxpFlashTime = pParams->screenFlashTime;
+	s_cxpFlashLeft = pParams->screenFlashTime;
+	gEnv->p3DEngine->SetPostEffectParam("Global_User_Brightness", s_cxpFlashPeak);
+	CryLogAlways("[CXP_WPN] %s: screen flash, brightness %.2f -> %.2f, %.1f m from the eyes",
+		explosionInfo.effect_class.c_str(), s_cxpFlashPeak, s_cxpFlashBase, dist);
+}
+
+//------------------------------------------------------------------------
 void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 {
 	// let 3D engine know about explosion (will create holes and remove vegetation)
@@ -613,6 +783,10 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 		UpdateAffectedEntitiesSet(affectedEntities, &explosion);
 		CommitAffectedEntitiesSet(m_scriptExplosionInfo, affectedEntities);
 
+		// CXP_VEH 18-19 (21.11.2026): vehicle armour - which vehicles stopped this blast; with
+		// g_cxpVehicleArmor 2 SinglePlayer.lua gives them the hit type "armor_nopen" (explosion.cxp_armor)
+		CXPVehicleArmor::OnExplosion(this, explosionInfo, affectedEntities, m_scriptExplosionInfo);
+
 		float fSuitEnergyBeforeExplosion = 0.0f;
 		float fHealthBeforeExplosion = 0.0f;
 		IActor *pClientActor = g_pGame->GetIGameFramework()->GetClientActor();
@@ -632,6 +806,10 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 		}
 
 		CallScript(m_serverStateScript, "OnExplosion", m_scriptExplosionInfo);
+
+		// CXP_VEH 32 (21.11.2026): the fragments of a round that went into a vehicle hit the people inside
+		CXPVehicleArmor::AfterExplosion(this);
+		CXPVehicleFire::OnExplosion(explosionInfo, affectedEntities);	// CXP_VEH 36
 
 		for (size_t v = 0; v < cxpExplodedVehicles.size(); ++v)
 			cxpExplodedVehicles[v].Log("explosion at", GetHitType(explosionInfo.type), explosionInfo.damage);    
@@ -669,6 +847,8 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 	{
 		if (explosionInfo.pParticleEffect)
 			explosionInfo.pParticleEffect->Spawn(true, IParticleEffect::ParticleLoc(explosionInfo.pos, explosionInfo.dir, explosionInfo.effect_scale));
+		CXP_PlayExplosionSound(explosionInfo);	// CXP_WPN_04
+		CXP_ExplosionMarks(explosionInfo);	// CXP_WPN_05: следы на стене, дым за стеной
 
 		if (!gEnv->bServer)
 		{
@@ -695,6 +875,10 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 
 	ProcessClientExplosionScreenFX(explosionInfo);
 	ProcessExplosionMaterialFX(explosionInfo);
+
+	// CXP: страх солдат ИИ рядом со взрывом (на сервере)
+	if (gEnv->bServer)
+		CXPAIFear::OnExplosion(explosionInfo.pos, explosionInfo.radius, explosionInfo.shooterId);
 
 	IEntity *pShooter =	m_pEntitySystem->GetEntity(explosionInfo.shooterId);
 	if (gEnv->pAISystem && !gEnv->bMultiplayer)
@@ -732,6 +916,10 @@ void CGameRules::ProcessClientExplosionScreenFX(const ExplosionInfo &explosionIn
 			Vec3 eyeDir = static_cast<CPlayer*>(pActor)->GetVehicleViewDir();
 			inFOV = (eyeDir.Dot(eyeToExplosion) > 0.68f);
 		}
+
+		// CXP_WPN_05: вспышка экрана от удара, если он в поле зрения и ничем не заслонён
+		if (inFOV && m_explosionScreenFX)
+			CXP_ExplosionScreenFlash(explosionInfo, state.eyePosition);
 
 		//All explosions have radial blur (default 30m radius, to make Sean happy =))
 		float maxBlurDistance = (explosionInfo.maxblurdistance>0.0f)?explosionInfo.maxblurdistance:30.0f;

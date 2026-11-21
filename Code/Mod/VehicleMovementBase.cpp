@@ -661,9 +661,15 @@ bool CVehicleMovementBase::StartEngine(EntityId driverId)
 	m_movementAction.Clear();
 	m_movementAction.brake = false;
 
+	// CXP_VEH (21.11.2026): g_cxpVehPlayerTweaks 0 leaves the "player" group of land vehicles (tanks,
+	// APC) off - an A/B test against the vanilla handling; helicopter, VTOL and boats keep theirs.
+	// It takes effect the next time a player takes the wheel.
+	const bool cxpPlayerGroup = g_pGameCVars->g_cxpVehPlayerTweaks != 0 || GetMovementType() != IVehicleMovement::eVMT_Land;
+	IActor* pCXPDriver = m_pActorSystem->GetActor(m_actorId);
+
 	if (IActor* pActor = m_pActorSystem->GetActor(m_actorId))
 	{
-		if (pActor->IsPlayer() && m_playerTweaksId > -1)
+		if (pActor->IsPlayer() && m_playerTweaksId > -1 && cxpPlayerGroup)
 		{
 			if (m_movementTweaks.UseGroup(m_playerTweaksId))
 				OnValuesTweaked();
@@ -679,6 +685,18 @@ bool CVehicleMovementBase::StartEngine(EntityId driverId)
 	{
 		if (m_movementTweaks.UseGroup(m_multiplayerTweaksId))
 			OnValuesTweaked();
+	}
+
+	// CXP_VEH: what a player drives with - the XML driving items have no switch of their own, this line shows them
+	if (pCXPDriver && pCXPDriver->IsPlayer() && g_pGameCVars->g_cxpVehDriveLog)
+	{
+		string values, groups;
+		m_movementTweaks.GetCXPDebugText(values, groups);
+		CryLogAlways("[CXP_VEH] drive %s (%s): player group %s, enabled groups [%s], mass %.0f, boost %s%s%s",
+			m_pVehicle->GetEntity()->GetName(), m_pVehicle->GetEntity()->GetClass()->GetName(),
+			m_playerTweaksId < 0 ? "none" : (cxpPlayerGroup ? "on" : "off (g_cxpVehPlayerTweaks 0)"),
+			groups.c_str(), m_pVehicle->GetMass(), m_boostEndurance > 0.0f ? "on" : "off",
+			values.empty() ? "" : ", changed: ", values.c_str());
 	}
 
 	// WarmupEngine relies on this being done here!

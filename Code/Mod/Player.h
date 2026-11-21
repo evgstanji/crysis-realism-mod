@@ -616,6 +616,9 @@ public:
 	const Quat& GetViewQuat() { return m_viewQuat; }
 	const Quat& GetViewQuatFinal() { return m_viewQuatFinal; }
 	const Ang3& GetCXPFreeAim() const { return m_cxpFreeAim; }	// CXP: свободный прицел
+	// CXP_IMM W08: the turn of the weapon relative to the camera: free aim plus the part of the recoil the hands took
+	Ang3 GetCXPWeaponAim() const { return Ang3(m_cxpFreeAim.x + m_cxpRecoilHands.x, 0.0f, m_cxpFreeAim.z + m_cxpRecoilHands.z); }
+	void CXPUpdateReadyPose(const SViewParams &viewParams, Quat &readyTurn);	// CXP_IMM W01, W02
 	virtual void ResetAnimations();
 	float GetMassFactor() const;
 	bool	IsFiringProne() const;
@@ -796,6 +799,16 @@ protected:
 	EntityId	m_cxpFreeAimWeaponId;
 	// CXP: сглаживание рывков - поворот камеры, который ещё не дошёл до оружия, радианы
 	Ang3		m_cxpFreeAimCamPending;
+	// CXP_IMM W08: the part of the recoil the weapon takes (radians) and its smoothed share and limit
+	Ang3		m_cxpRecoilHands;
+	float		m_cxpRecoilShare;
+	float		m_cxpRecoilLimit;
+	// CXP_IMM W01, W02: low ready - shift along the camera (right, forward, up; metres), turn of the muzzle
+	// (degrees) and how long the weapon stays up after a shot (seconds)
+	Vec3		m_cxpReadyOffset;
+	float		m_cxpReadyYaw;
+	float		m_cxpReadyPitch;
+	float		m_cxpReadyHold;
 
 	// updated by PlayerMovement for tracking time based acceleration
 	Vec3		m_velocity;

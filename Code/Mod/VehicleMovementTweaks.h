@@ -46,6 +46,10 @@ public:
 	
   void Serialize(TSerialize ser, unsigned aspects);
 
+	// CXP_VEH (21.11.2026): for the drive log - "name value (was default)" of every value the enabled
+	// groups changed, and the names of the enabled groups
+	void GetCXPDebugText(string& values, string& groups) const;
+
 protected:
 
 	enum ETweakValueOperator

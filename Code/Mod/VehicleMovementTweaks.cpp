@@ -293,3 +293,28 @@ void CVehicleMovementTweaks::Serialize(TSerialize ser, unsigned aspects)
 		ser.EndGroup();
 	}
 }
+
+//------------------------------------------------------------------------
+// CXP_VEH (21.11.2026): what the enabled tweak groups changed - written to Game.log as [CXP_VEH] drive
+void CVehicleMovementTweaks::GetCXPDebugText(string& values, string& groups) const
+{
+	char buf[128];
+	for (TValueVector::const_iterator ite = m_values.begin(); ite != m_values.end(); ++ite)
+	{
+		const SValue& v = *ite;
+		if (!v.pValue || fabsf(*v.pValue - v.defaultValue) < 0.0001f)
+			continue;
+		_snprintf(buf, sizeof(buf), "%s%s %g (was %g)", values.empty() ? "" : ", ", v.name.c_str(), *v.pValue, v.defaultValue);
+		buf[sizeof(buf) - 1] = 0;
+		values += buf;
+	}
+
+	for (TGroupVector::const_iterator ite = m_groups.begin(); ite != m_groups.end(); ++ite)
+	{
+		if (!ite->isEnabled)
+			continue;
+		if (!groups.empty())
+			groups += " ";
+		groups += ite->name;
+	}
+}

@@ -16,6 +16,7 @@ History:
 #include "VehicleDamageBehaviorBurn.h"
 #include "Game.h"
 #include "GameRules.h"
+#include "CXPVehicleFire.h"	// CXP_VEH 36
 
 //------------------------------------------------------------------------
 CVehicleDamageBehaviorBurn::~CVehicleDamageBehaviorBurn()
@@ -98,6 +99,11 @@ void CVehicleDamageBehaviorBurn::Activate(bool activate)
 //------------------------------------------------------------------------
 void CVehicleDamageBehaviorBurn::OnDamageEvent(EVehicleDamageBehaviorEvent event, const SVehicleDamageBehaviorEventParams& behaviorParams)
 {
+	// CXP_VEH 36 (21.11.2026): a fuel tank that caught fire belongs to the fire module (g_cxpVehicleFire)
+	if (event != eVDBE_Repair && behaviorParams.pVehicleComponent && behaviorParams.componentDamageRatio >= m_damageRatioMin
+		&& CXPVehicleFire::OnFuelBurning(m_pVehicle, behaviorParams.pVehicleComponent, behaviorParams.shooterId))
+		return;
+
   if (event == eVDBE_Repair)
   {
     if (behaviorParams.componentDamageRatio < m_damageRatioMin)

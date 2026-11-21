@@ -39,6 +39,7 @@ History:
 #include "IAgent.h"
 #include <IVehicleSystem.h>
 #include <ISerialize.h>
+#include "CXPTankAim.h"	// CXP_VEH 12-15: own camera of the tank aim
 
 #include <IRenderAuxGeom.h>
 
@@ -965,6 +966,15 @@ void CPlayerView::ViewVehicle(SViewParams &viewParams)
 		viewParams.viewID = 2;		
 		if (CoopAI::IsCoopSession() && m_in.entityId == g_pGame->GetIGameFramework()->GetClientActorId())
 			CoopVehicleCamera(m_in.pVehicle, m_in.entityId, viewParams);
+
+		// CXP_VEH 15 (21.11.2026): the weapon zoom of a vehicle seat (the machine gun has 1.4x on the right
+		// mouse button) never reached the camera - CryAction sets the FOV to cl_fov every frame. Only a zoom
+		// that narrows the view is let through.
+		if (g_pGameCVars->cl_cxpVehicleZoom && m_in.params_viewFoVScale > 0.0f && m_in.params_viewFoVScale < 1.0f)
+			viewParams.fov *= m_in.params_viewFoVScale;
+
+		// CXP_VEH 12-15: tank aim - camera from the look, level horizon, zoom, "+" where the barrel points
+		CXPTankAim::UpdateView(m_in.pVehicle, m_in.entityId, viewParams);
 	}
 }
 

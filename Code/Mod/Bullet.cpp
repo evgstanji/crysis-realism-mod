@@ -128,7 +128,7 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 				pGameRules->ClientHit(hitInfo);
 
 				// Notify AI
-				if (gEnv->pAISystem && !gEnv->bMultiplayer)
+				if (gEnv->pAISystem && (!gEnv->bMultiplayer || gEnv->bServer))	// CXP coop: the AI lives on the server
 				{
 					IEntity* pShooter = gEnv->pEntitySystem->GetEntity(m_ownerId);
 					if (pShooter)
@@ -151,7 +151,7 @@ void CBullet::HandleEvent(const SGameObjectEvent &event)
 		{
 			// Notify AI
 			// The above case only catches entity vs. entity hits, the AI is interested in all hits.
-			if (gEnv->pAISystem && !gEnv->bMultiplayer)
+			if (gEnv->pAISystem && (!gEnv->bMultiplayer || gEnv->bServer))	// CXP coop: the AI lives on the server
 			{
 				IEntity* pShooter = gEnv->pEntitySystem->GetEntity(m_ownerId);
 				if (pShooter)

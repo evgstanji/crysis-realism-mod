@@ -16,6 +16,7 @@
 #include "Player.h"
 #include "Item.h"
 #include <map>
+#include <vector>
 
 namespace
 {
@@ -659,9 +660,10 @@ namespace
 
 	// CXP_AI_9: граната игрока рядом и на виду. Штатный сигнал движка доходит далеко не до всех (2 реакции на 13 гранат),
 	// поэтому шлём тот же OnGrenadeDanger сами. Гранаты самих солдат в системе ИИ не регистрируются, их это не касается.
-	void UpdateGrenadeDanger(const Vec3 &center, float now)
+	// CXP coop: все гранаты игроков, а не только рядом с хостом; граната клиента регистрируется в ИИ в CSingle::NetShootEx.
+	void UpdateGrenadeDanger(float now)
 	{
-		IAIObjectIter *pGrenades = gEnv->pAISystem->GetFirstAIObjectInRange(IAISystem::OBJFILTER_TYPE, AIOBJECT_GRENADE, center, kDebugLogDist, false);
+		IAIObjectIter *pGrenades = gEnv->pAISystem->GetFirstAIObject(IAISystem::OBJFILTER_TYPE, AIOBJECT_GRENADE);
 		if (!pGrenades)
 			return;
 		AutoAIObjectIter grenades(pGrenades);
@@ -907,6 +909,55 @@ namespace
 		float t = (p - a).Dot(dir);
 		t = t < 0.0f ? 0.0f : (t > len ? len : t);
 		return (p - (a + dir * t)).GetLength();
+	}
+
+	// CXP coop: живые игроки этой игры - хост и все подключившиеся (в одиночной игре один). Все они
+	// есть в системе ИИ на сервере (CoopAI: AI.RegisterWithAI для каждого игрока).
+	struct SCXPPlayer
+	{
+		IEntity *pEntity;
+		IAIObject *pAI;
+		Vec3 pos;
+	};
+
+	void CollectPlayers(std::vector<SCXPPlayer> &out)
+	{
+		out.clear();
+		IAIObjectIter *pIt = gEnv->pAISystem ? gEnv->pAISystem->GetFirstAIObject(IAISystem::OBJFILTER_TYPE, AIOBJECT_PLAYER) : 0;
+		if (!pIt)
+			return;
+		IActorSystem *pActors = g_pGame->GetIGameFramework()->GetIActorSystem();
+		AutoAIObjectIter it(pIt);
+		for (; it->GetObject(); it->Next())
+		{
+			IAIObject *pAI = it->GetObject();
+			IEntity *pEntity = pAI->GetEntity();
+			IActor *pActor = pEntity ? pActors->GetActor(pEntity->GetId()) : 0;
+			if (!pActor || !pActor->IsPlayer() || pActor->GetHealth() <= 0)
+				continue;
+			SCXPPlayer player;
+			player.pEntity = pEntity;
+			player.pAI = pAI;
+			player.pos = pEntity->GetWorldPos();
+			out.push_back(player);
+		}
+	}
+
+	// CXP coop: ближайший живой игрок не дальше maxDist (0 - таких нет)
+	const SCXPPlayer *NearestPlayer(const std::vector<SCXPPlayer> &players, const Vec3 &pos, float maxDist)
+	{
+		const SCXPPlayer *pBest = 0;
+		float best = maxDist * maxDist;
+		for (size_t i = 0; i < players.size(); ++i)
+		{
+			const float d2 = (players[i].pos - pos).GetLengthSquared();
+			if (d2 <= best)
+			{
+				best = d2;
+				pBest = &players[i];
+			}
+		}
+		return pBest;
 	}
 }
 
@@ -1219,17 +1270,19 @@ void CXPAIFear::Update()
 		|| g_pGameCVars->g_cxpAICoverFireMax > 0.0f || g_pGameCVars->g_cxpAIGrenadeDodge != 0;	// CXP_AI_7..9
 	if ((!draw && !log && !react) || !gEnv->pAISystem)
 		return;
-	IActor *pClient = g_pGame->GetIGameFramework()->GetClientActor();
-	if (!pClient || !pClient->GetEntity() || pClient->GetHealth() <= 0)
+	// CXP coop: солдаты рядом с ЛЮБЫМ живым игроком, враждебность - к ближайшему из них (в соло это один игрок)
+	static std::vector<SCXPPlayer> s_players;
+	CollectPlayers(s_players);
+	if (s_players.empty())
 		return;
 	// не во время роликов (вступление острова и т.п.)
 	IViewSystem *pViewSystem = g_pGame->GetIGameFramework()->GetIViewSystem();
 	if (pViewSystem && pViewSystem->IsPlayingCutScene())
 		return;
 	if (g_pGameCVars->g_cxpAIGrenadeDodge)
-		UpdateGrenadeDanger(pClient->GetEntity()->GetWorldPos(), now);	// CXP_AI_9
-	IAIObjectIter *pIt = gEnv->pAISystem->GetFirstAIObjectInRange(IAISystem::OBJFILTER_TYPE, AIOBJECT_PUPPET,
-		pClient->GetEntity()->GetWorldPos(), (log || react) ? kDebugLogDist : kDebugDrawDist, false);
+		UpdateGrenadeDanger(now);	// CXP_AI_9
+	const float soldierRange = (log || react) ? kDebugLogDist : kDebugDrawDist;
+	IAIObjectIter *pIt = gEnv->pAISystem->GetFirstAIObject(IAISystem::OBJFILTER_TYPE, AIOBJECT_PUPPET);
 	if (!pIt)
 		return;
 	AutoAIObjectIter ai(pIt);
@@ -1238,12 +1291,15 @@ void CXPAIFear::Update()
 		IEntity *pEntity = ai->GetObject()->GetEntity();
 		if (!IsLivingSoldier(pEntity))
 			continue;
+		const SCXPPlayer *pNearest = NearestPlayer(s_players, pEntity->GetWorldPos(), soldierRange);
+		if (!pNearest)
+			continue;
 		SCXPFear &f = s_fear[pEntity->GetId()];
 		float fear = CurrentFear(f, now);
 		if (react)
-			UpdateReaction(pEntity, f, now, pClient->GetEntity()->GetAI());
+			UpdateReaction(pEntity, f, now, pNearest->pAI);
 		if (log)
-			LogTimeline(pEntity, f, fear, now, pClient->GetEntity()->GetWorldPos());
+			LogTimeline(pEntity, f, fear, now, pNearest->pos);
 		if (!draw)
 			continue;
 		// Режим 1: коротко и только у прицела или рядом, чтобы толпа подписей не закрывала бой.
@@ -1278,8 +1334,10 @@ void CXPAIFear::OnShotFired(EntityId shooterId)
 	s_fear[shooterId].lastShotTime = Now();	// CXP_AI_7: быстрая реакция - стрелял ли только что
 	if (!g_pGameCVars->g_cxpAIDebugLog)
 		return;
-	IActor *pClient = g_pGame->GetIGameFramework()->GetClientActor();
-	if (!pClient || !pClient->GetEntity() || (pClient->GetEntity()->GetWorldPos() - pShooter->GetWorldPos()).GetLength() > kDebugDrawDist)
+	// CXP coop: журнал - по солдатам рядом с любым живым игроком
+	static std::vector<SCXPPlayer> s_shotPlayers;
+	CollectPlayers(s_shotPlayers);
+	if (!NearestPlayer(s_shotPlayers, pShooter->GetWorldPos(), kDebugDrawDist))
 		return;
 	SCXPFear &f = s_fear[shooterId];
 	float now = Now();

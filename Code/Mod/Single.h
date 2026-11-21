@@ -694,6 +694,7 @@ public:
 
 	// CXP_IMM 03: weapon feel (W15 no automatic reload, W17 casing sound, W26 smoke from a hot barrel)
 	bool CXPManualReload() const;
+	bool CXPRemotePlayerShot() const;	// CXP coop: the server's copy of another machine's player's weapon
 	void CXPEmptyTrigger(bool freshPress);
 	void CXPOnShot();
 	void CXPCasingSound(int id);

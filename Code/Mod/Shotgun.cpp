@@ -434,6 +434,10 @@ void CShotgun::NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, con
 	m_pWeapon->ResetAnimation();
 	m_pWeapon->PlayAction(action, 0, false, CItem::eIPAF_Default|CItem::eIPAF_NoBlend);
 
+	// CXP coop: a joined player's shot: the AI on the server hears it, the soldiers it passes are afraid
+	if (CXPRemotePlayerShot())
+		CheckNearMisses(hit, pos, dir, WEAPON_HIT_RANGE, m_shotgunparams.spread);
+
 	Vec3 pdir;
 
 	// SHOT HERE

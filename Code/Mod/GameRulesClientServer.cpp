@@ -881,7 +881,7 @@ void CGameRules::ClientExplosion(const ExplosionInfo &explosionInfo)
 		CXPAIFear::OnExplosion(explosionInfo.pos, explosionInfo.radius, explosionInfo.shooterId);
 
 	IEntity *pShooter =	m_pEntitySystem->GetEntity(explosionInfo.shooterId);
-	if (gEnv->pAISystem && !gEnv->bMultiplayer)
+	if (gEnv->pAISystem && (!gEnv->bMultiplayer || gEnv->bServer))	// CXP coop: the AI lives on the server, in a co-op campaign it hears blasts too
 	{
 		IAIObject	*pShooterAI(pShooter!=NULL ? pShooter->GetAI() : NULL);
 		gEnv->pAISystem->ExplosionEvent(explosionInfo.pos,explosionInfo.radius, pShooterAI);

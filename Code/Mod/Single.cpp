@@ -2877,6 +2877,16 @@ void CSingle::UpdateRecoil(float frameTime)
 }
 
 //------------------------------------------------------------------------
+// CXP coop: this machine is the server and the weapon belongs to a player of another machine
+bool CSingle::CXPRemotePlayerShot() const
+{
+	if (!gEnv->bServer)
+		return false;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
+	return pActor && pActor->IsPlayer() && !pActor->IsClient();
+}
+
+//------------------------------------------------------------------------
 // CXP_IMM W15 (21.11.2026): the player's hand weapon with a magazine does not reload by itself. An empty magazine gives a dry
 // click. g_cxpAutoReload: 2 = the next press of the trigger reloads, 0 = only R, 1 = as in vanilla. Bots, vehicles, mounted
 // guns and single-shot weapons (LAW, grenade launcher, Gauss) keep the vanilla behaviour.
@@ -3141,7 +3151,16 @@ void CSingle::NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, cons
     int hitTypeId = g_pGame->GetGameRules()->GetHitTypeId(m_fireparams.hit_type.c_str());			
 		pAmmo->SetParams(m_pWeapon->GetOwnerId(), m_pWeapon->GetHostId(), m_pWeapon->GetEntityId(), m_pWeapon->GetFireModeIdx(GetName()),
 			m_fireparams.damage, hitTypeId);
-		
+
+		// CXP coop: a joined player's grenade on the server: registered with the AI as Shoot does for the host's,
+		// else the soldiers do not know of it (OnGrenadeDanger, CXPAIFear)
+		if (CXPRemotePlayerShot() && pAmmo->GetParams()->aiType != AIOBJECT_NONE)
+		{
+			pAmmo->InitWithAI();
+			if (pAmmo->GetParams()->aiType == AIOBJECT_GRENADE && !pAmmo->GetEntity()->GetAI())
+				CryLogAlways("[CXP_AI] %s's %s is not registered with the AI: the soldiers will not dodge it", pActor->GetEntity()->GetName(), ammo->GetName());
+		}
+
 		if (m_bLocked)
 			pAmmo->SetDestination(m_lockedTarget);
 		else
@@ -3165,6 +3184,11 @@ void CSingle::NetShootEx(const Vec3 &pos, const Vec3 &dir, const Vec3 &vel, cons
 		g_pGame->GetIGameFramework()->GetIGameplayRecorder()->Event(m_pWeapon->GetOwner(),
 			GameplayEvent(eGE_WeaponShot, ammo->GetName(), 1,
 				reinterpret_cast<void*>(static_cast<uintptr_t>(m_pWeapon->GetEntityId()))));
+
+	// CXP coop: a joined player's shot: the AI on the server hears it, the soldiers it passes are afraid
+	// (for the host and the AI this is in Shoot)
+	if (CXPRemotePlayerShot())
+		CheckNearMisses(hit, pos, dir, WEAPON_HIT_RANGE, 1.0f);
 
   m_pWeapon->OnShoot(m_pWeapon->GetOwnerId(), pAmmo?pAmmo->GetEntity()->GetId():0, ammo, pos, dir, vel);
 

@@ -715,6 +715,18 @@ void SCVars::InitCVars(IConsole *pConsole)
 			"cl_cxpFreeAimZoneCamera", "cl_cxpFreeAimWeaponInertia", "cl_cxpFreeAimSmooth",
 			"cl_cxpFreeAimZoomInertia", "cl_cxpFreeAimZoomLag", "cl_cxpFreeAimDebug", "cl_cxpWeightTest",
 			"g_cxpWhizRadius", "g_cxpWhizDebug",
+			// weapon feel (2026-11-21): the recoil in the hands, low ready, casings and barrel smoke of this
+			// machine's own player; g_cxpAutoReload: each player chooses how his own magazine works
+			"cl_cxpRecoilHands", "cl_cxpRecoilHandsShare", "cl_cxpRecoilHandsShareZoom", "cl_cxpRecoilHandsLimit", "cl_cxpRecoilHandsLimitZoom",
+			"g_cxpAutoReload", "cl_cxpReadyPose", "cl_cxpReadyRight", "cl_cxpReadyUp", "cl_cxpReadyFront",
+			"cl_cxpReadyPistolRight", "cl_cxpReadyPistolUp", "cl_cxpReadyPistolFront", "cl_cxpReadyYaw", "cl_cxpReadyPitch",
+			"cl_cxpReadyFire", "cl_cxpReadyHold", "cl_cxpCasingSound", "cl_cxpMuzzleSmoke", "cl_cxpMuzzleSmokeShots",
+			// the tank aim, the zoom in vehicles, the sight and the view of a dead driver (2026-11-21)
+			"cl_cxpTankAim", "cl_cxpTankAimYawSpeed", "cl_cxpTankAimYawAccel", "cl_cxpTankAimPitchSpeed", "cl_cxpTankAimPitchAccel",
+			"cl_cxpTankAimStab", "cl_cxpTankAimEyeUp", "cl_cxpTankAim3pDist", "cl_cxpTankAimMarker", "cl_cxpTankHideSight",
+			"cl_cxpVehicleZoom", "cl_cxpTankDeathCam",
+			// the HUD of this machine (2026-11-21)
+			"hud_cxpMapFix", "hud_cxpMapEnemies", "hud_cxpBinocularScan", "hud_cxpTutorialHints", "hud_cxpAmmoPickupInfo", "hud_cxpVehicleMarks",
 		};
 		for (int i = 0; i < (int)(sizeof(cxpOwnCVars) / sizeof(cxpOwnCVars[0])); ++i)
 			if (ICVar* pVar = pConsole->GetCVar(cxpOwnCVars[i]))

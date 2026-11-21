@@ -21,6 +21,7 @@ Game.log: [CXP_VEH] tankaim ...
 #include "IVehicleSystem.h"
 #include "IViewSystem.h"
 #include "IMovementController.h"
+#include "CoopAgent.h"	// CXP coop: the AI companion drives by a program, not by the look
 
 namespace
 {
@@ -186,7 +187,7 @@ namespace
 			return false;
 		if (pVehicle->IsDestroyed())
 			return false;
-		if (actorId != g_pGame->GetIGameFramework()->GetClientActorId())
+		if (actorId != g_pGame->GetIGameFramework()->GetClientActorId() || CoopAgent::IsCompanion())
 			return false;
 		if (!IsTankClass(pVehicle))
 			return false;

@@ -1801,9 +1801,8 @@ static bool CXPIsHiddenMapEnemy(EntityId id, CActor *pPlayer)
 	if(g_pGameCVars->hud_cxpMapEnemies || !pPlayer)
 		return false;
 
-	IAIObject *pPlayerAI = pPlayer->GetEntity()->GetAI();
 	IEntity *pEntity = gEnv->pEntitySystem->GetEntity(id);
-	if(!pPlayerAI || !pEntity)
+	if(!pEntity)
 		return false;
 
 	if(IVehicle *pVehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(id))
@@ -1814,8 +1813,15 @@ static bool CXPIsHiddenMapEnemy(EntityId id, CActor *pPlayer)
 		pEntity = pDriver->GetEntity();
 	}
 
+	IAIObject *pPlayerAI = pPlayer->GetEntity()->GetAI();
 	IAIObject *pAI = pEntity->GetAI();
-	return pAI && pAI->IsHostile(pPlayerAI, false);
+	if(pPlayerAI && pAI)
+		return pAI->IsHostile(pPlayerAI, false);
+
+	// CXP coop: a client has no AI objects: who is an enemy comes from the server's AI state
+	bool hostile = false;
+	int alertness = 0;
+	return !gEnv->bServer && CoopAI::GetMirroredAI(pEntity->GetId(), hostile, alertness) && hostile;
 }
 
 //-----------------------------------------------------------------------------------------------------

@@ -825,8 +825,44 @@ void CProjectile::SetTracked(bool tracked)
 }
 
 //------------------------------------------------------------------------
-void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3 &normal, const Vec3 &vel, EntityId targetId)
+// CXP coop: the velocity of the impact goes over the network in a policy of +-300 m/s per axis (pPVl), and a
+// faster shell (the Gauss flies at 4000 m/s) would arrive on the clients with a wrong direction. Only its
+// direction is used (the shape of the fragments, the armour, effects), so it is scaled down to fit.
+static Vec3 CXP_NetImpactVelocity(const Vec3 &vel)
 {
+	const float maxAxis = max(fabsf(vel.x), max(fabsf(vel.y), fabsf(vel.z)));
+	return maxAxis > 290.0f ? vel * (290.0f / maxAxis) : vel;
+}
+
+static bool CXP_ValidVec(const Vec3 &v)
+{
+	return v.x == v.x && v.y == v.y && v.z == v.z && fabsf(v.x) < 1e6f && fabsf(v.y) < 1e6f && fabsf(v.z) < 1e6f;
+}
+
+//------------------------------------------------------------------------
+void CProjectile::Explode(bool destroy, bool impactIn, const Vec3 &posIn, const Vec3 &normalIn, const Vec3 &velIn, EntityId targetId)
+{
+	// CXP coop: the server's copy of a friend's Gauss round was seen going off at a NaN point (the log of
+	// 2026-11-19, "gaussbullet goes off at (-1.$...)"). A blast and hundreds of fragments from such a point would
+	// poison the physics: it goes off where the round itself is, and if that is broken too, it does not go off.
+	bool impact = impactIn;
+	Vec3 pos(posIn), normal(normalIn), vel(velIn);
+	if (!CXP_ValidVec(pos) || !CXP_ValidVec(normal) || !CXP_ValidVec(vel))
+	{
+		CryLogAlways("[CXP] %s: blast with a broken point or direction - it goes off at the projectile itself", GetEntity()->GetClass()->GetName());
+		impact = false;
+		pos = Vec3(ZERO);
+		normal = FORWARD_DIRECTION;
+		vel = Vec3(ZERO);
+	}
+	if (!CXP_ValidVec(GetEntity()->GetWorldPos()))
+	{
+		CryLogAlways("[CXP] %s: the projectile itself is at a broken position - no blast", GetEntity()->GetClass()->GetName());
+		if (destroy)
+			Destroy();
+		return;
+	}
+
 	const SExplosionParams* pExplosionParams = m_pAmmoParams->pExplosion;
 	// Crysis Coop: for the log, where a player's grenade goes off
 	if (pExplosionParams && gEnv->bServer && CoopAI::IsCoopSession())
@@ -871,7 +907,7 @@ void CProjectile::Explode(bool destroy, bool impact, const Vec3 &pos, const Vec3
 		explosionInfo.SetEffectClass(m_pAmmoParams->pEntityClass->GetName());
 
 		if (impact)
-			explosionInfo.SetImpact(normal, vel, targetId);
+			explosionInfo.SetImpact(normal, CXP_NetImpactVelocity(vel), targetId);	// CXP coop: see CXP_NetImpactVelocity
 
 		if (gEnv->bServer)
 		{

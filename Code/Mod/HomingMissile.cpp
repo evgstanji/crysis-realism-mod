@@ -38,6 +38,14 @@ CHomingMissile::CHomingMissile()
 	m_controlledTimer=0.15f;
 	m_lockedTimer=0.2f;
 	m_detonationRadius = 0.0f;
+	// CXP coop: these were never set, and an ammo class without them in its XML (CXP's gaussbullet is a HomingMissile
+	// with no cruise parameters) flew on garbage; the server's copy of a friend's round was seen with a NaN velocity
+	m_accel = 0.0f;
+	m_turnSpeed = 0.0f;
+	m_maxSpeed = 0.0f;
+	m_cruiseAltitude = 0.0f;
+	m_alignAltitude = 0.0f;
+	m_descendDistance = 0.0f;
 }
 
 //------------------------------------------------------------------------

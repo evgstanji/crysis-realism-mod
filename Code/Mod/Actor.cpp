@@ -4036,7 +4036,28 @@ IMPLEMENT_RMI(CActor, ClPickUp)
 {
 	if (CItem *pItem=GetItem(params.itemId))
 	{
-		pItem->PickUp(GetEntityId(), params.sound, params.select);
+		bool select = params.select;
+		if (!gEnv->bServer && !IsPlayer() && CoopAI::IsCoopSession() && GetInventory())
+		{
+			// Replace only the temporary weapon made by OnShotMirror for this actor.
+			IEntityClass* cls = pItem->GetEntity()->GetClass();
+			const EntityId prior = GetInventory()->GetItemByClass(cls);
+			IEntity* copy = prior ? gEnv->pEntitySystem->GetEntity(prior) : 0;
+			if (copy && prior != params.itemId && (copy->GetFlags() & ENTITY_FLAG_CLIENT_ONLY))
+			{
+				string expected;
+				expected.Format("%s_coop_%s", GetEntity()->GetName(), cls->GetName());
+				if (!strcmp(copy->GetName(), expected.c_str()))
+				{
+					select = select || GetCurrentItemId() == prior;
+					if (GetCurrentItemId() == prior)
+						SelectItem(0, false);
+					GetInventory()->RemoveItem(prior);
+					gEnv->pEntitySystem->RemoveEntity(prior);
+				}
+			}
+		}
+		pItem->PickUp(GetEntityId(), params.sound, select);
 
 		const char *displayName=pItem->GetDisplayName();
 

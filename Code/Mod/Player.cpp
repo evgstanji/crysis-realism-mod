@@ -7250,7 +7250,12 @@ void CPlayer::GetAIInputState(SSerializedPlayerInput& input)
 
 //------------------------------------------------------------------------
 // Crysis Coop (client): an AI soldier's movement received from the server
-void CPlayer::CoopApplyAIInput(uint8 stance, const Vec3& move, const Vec3& look, bool sprint)
+bool CPlayer::CoopIsAIAiming() const
+{
+	return m_pMovementController && static_cast<CPlayerMovementController*>(m_pMovementController)->CoopIsAiming();
+}
+
+void CPlayer::CoopApplyAIInput(uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming)
 {
 	if (gEnv->bServer || IsPlayer() || GetHealth() <= 0)
 		return;
@@ -7259,6 +7264,10 @@ void CPlayer::CoopApplyAIInput(uint8 stance, const Vec3& move, const Vec3& look,
 		m_pPlayerInput = std::make_unique<CNetPlayerInput>(this);
 		GetGameObject()->EnablePostUpdates(this);
 	}
+	// Only the network input implementation stores the mirrored AI aim state.
+	if (m_pPlayerInput->GetType() != IPlayerInput::NETPLAYER_INPUT)
+		return;
+	static_cast<CNetPlayerInput*>(m_pPlayerInput.get())->SetCoopAIAiming(aiming);
 	SSerializedPlayerInput input;
 	input.stance = stance;
 	input.deltaMovement = move;

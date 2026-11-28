@@ -816,6 +816,11 @@ namespace
 			CXPVehicleFire::HitModule(pVehicle, shot.shooterId, pEngine->GetMaxDamage() * kEngineHitRatio, vtm * pEngine->GetBounds().GetCenter());
 		}
 
+		// A module hit can destroy the vehicle; resolve its ID again before using it.
+		pVehicle = pFramework->GetIVehicleSystem()->GetVehicle(shot.vehicleId);
+		if (!pVehicle || pVehicle->IsDestroyed())
+			return;
+
 		CryLogAlways("[CXP_VEH] crew %s (%s): %s came in at %.1f,%.1f,%.1f, the blast reaches only the fuel tanks, %d of %d fragments%s: %s%s",
 			pVehicle->GetEntity()->GetName(), pVehicle->GetEntity()->GetClass()->GetName(), shot.ammo.c_str(),
 			fromLocal.x, fromLocal.y, fromLocal.z, fragments, shot.count, (shot.thinSkin && !throughEngine) ? " (thin sheet)" : "",
@@ -833,7 +838,10 @@ namespace
 		}
 
 		// CXP_VEH 36-37: what else the round went through: the ammo rack, the fuel, the engine
-		CXPVehicleFire::OnPierced(pVehicle, shot.from, shot.dir, shot.shooterId, !shot.thinSkin, throughEngine);
+		// A lethal crew hit can change or remove the vehicle during ServerHit.
+		pVehicle = pFramework->GetIVehicleSystem()->GetVehicle(shot.vehicleId);
+		if (pVehicle && !pVehicle->IsDestroyed())
+			CXPVehicleFire::OnPierced(pVehicle, shot.from, shot.dir, shot.shooterId, !shot.thinSkin, throughEngine);
 	}
 }
 

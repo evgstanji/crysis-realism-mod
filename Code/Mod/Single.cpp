@@ -1064,6 +1064,9 @@ void CSingle::StartReload(int zoomed)
 	const char *action = m_actions.reload.c_str();
 	IEntityClass* ammo = m_fireparams.ammo_type_class;
 
+	// Ammo and timing on both peers reveal where the reload waits.
+	if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+		CryLogAlways("[CoopReload] start t=%.3f server=%d weapon=%s owner=%u clip=%d reserve=%d", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetOwnerId(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo));
 	m_pWeapon->OnStartReload(m_pWeapon->GetOwnerId(), ammo);
 
 	//When interrupting reload to melee, scheduled reload action can get a bit "confused"
@@ -1086,7 +1089,8 @@ void CSingle::StartReload(int zoomed)
 	if(m_pWeapon->IsOwnerFP())
 	{
 		uint animTime=m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson);
-		if (m_pWeapon->GetHostId() && animTime==0)
+		// Missing first-person animation must not complete the local reload in one frame.
+		if (animTime==0)
 			animTime=(uint)(m_fireparams.reload_time*1000.0f);
 		else if(animTime>1200)
 			animTime -= 500;  //Trigger it a bit earlier to make anim match better with the upgraded ammo count
@@ -1118,6 +1122,8 @@ void CSingle::EndReload(int zoomed)
 	m_spinUpTime = m_firing?m_fireparams.spin_up_time:0.0f;
 
 	IEntityClass* ammo = m_fireparams.ammo_type_class;
+	if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+		CryLogAlways("[CoopReload] end t=%.3f server=%d weapon=%s owner=%u clip=%d reserve=%d pending=%d cancelled=%d", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetOwnerId(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo), (int)m_reloadPending, (int)m_reloadCancelled);
 	m_pWeapon->OnEndReload(m_pWeapon->GetOwnerId(), ammo);
 
 	if (m_pWeapon->IsServer() && !m_reloadCancelled)
@@ -1143,6 +1149,9 @@ void CSingle::EndReload(int zoomed)
 			if ((g_pGameCVars->i_unlimitedammo == 0 && m_fireparams.max_clips != -1) && !ai)
 				m_pWeapon->SetInventoryAmmoCount(ammo, m_pWeapon->GetInventoryAmmoCount(ammo)-refill);
 		
+			// Record the authoritative ammunition after the refill.
+			if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+				CryLogAlways("[CoopReload] server refill t=%.3f weapon=%s clip=%d reserve=%d", gEnv->pTimer->GetCurrTime(), m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo));
 			m_pWeapon->SendEndReload();
 
 			m_pWeapon->GetGameObject()->Pulse('bang');

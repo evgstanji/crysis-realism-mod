@@ -106,9 +106,9 @@ public:
 	typedef std::vector<EntityId>								TPlayers;
 	typedef std::vector<EntityId>								TSpawnLocations;
 	typedef std::vector<EntityId>								TSpawnGroups;
-	typedef std::map<EntityId, TSpawnLocations>	TSpawnGroupMap;
-	typedef std::map<EntityId, int>							TBuildings;
-	typedef std::map<EntityId, CTimeValue>			TFrozenEntities;
+	typedef std::map<EntityId, TSpawnLocations>					TSpawnGroupMap;
+	typedef std::map<EntityId, int>								TBuildings;
+	typedef std::map<EntityId, CTimeValue>						TFrozenEntities;
 
 	struct SMinimapEntity
 	{
@@ -321,7 +321,7 @@ public:
 	// (to the games in the game only: channel 0 all of them; the number reached)
 	int CoopSendProp(const CoopPropParams& params, int channelId);
 	int CoopSendPropState(const CoopPropParams& params, int channelId);
-	void CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint);
+	void CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action);
 	virtual void SetObjectiveEntity(int teamId, const char *objective, EntityId entityId);
 	virtual void RemoveObjective(int teamId, const char *objective);
 	virtual void ResetObjectives();
@@ -416,7 +416,7 @@ public:
 	virtual void ClientSimpleHit(const SimpleHitInfo &simpleHitInfo);
 	virtual void ServerSimpleHit(const SimpleHitInfo &simpleHitInfo);
 
-  virtual void ClientHit(const HitInfo &hitInfo);
+   virtual void ClientHit(const HitInfo &hitInfo);
 	virtual void ServerHit(const HitInfo &hitInfo);
 	virtual void ProcessServerHit(HitInfo &hitInfo);
 
@@ -900,12 +900,14 @@ public:
 	// Crysis Coop: movement of an AI soldier, server -> clients
 	struct CoopAIMoveParams
 	{
-		CoopAIMoveParams(): id(0), stance(0), sprint(false) { move.zero(); look.Set(0,1,0); }
+		CoopAIMoveParams(): id(0), stance(0), sprint(false), aiming(false) { move.zero(); look.Set(0,1,0); }
 		EntityId id;
 		uint8 stance;
 		Vec3 move;
 		Vec3 look;
 		bool sprint;
+		bool aiming; // Host aim IK state for mirrored AI.
+		string action;
 		void SerializeWith(TSerialize ser)
 		{
 			ser.Value("id", id, 'eid');
@@ -913,6 +915,8 @@ public:
 			ser.Value("move", move, 'pMov');
 			ser.Value("look", look, 'dir0');
 			ser.Value("sprint", sprint, 'bool');
+			ser.Value("aiming", aiming, 'bool');
+			ser.Value("action", action);
 		}
 	};
 

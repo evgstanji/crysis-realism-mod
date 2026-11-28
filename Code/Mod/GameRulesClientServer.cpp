@@ -1559,8 +1559,38 @@ IMPLEMENT_RMI(CGameRules, ClEnteredGame)
 IMPLEMENT_RMI(CGameRules, ClCoopAIMove)
 {
 	IActor* pActor = GetActorByEntityId(params.id);
-	if (pActor && !pActor->IsPlayer() && static_cast<CActor*>(pActor)->GetActorClass() == CPlayer::GetActorClassType())
-		static_cast<CPlayer*>(pActor)->CoopApplyAIInput(params.stance, params.move, params.look, params.sprint);
+	const bool usable = pActor && !pActor->IsPlayer() && static_cast<CActor*>(pActor)->GetActorClass() == CPlayer::GetActorClassType();
+	// Summarize received and unusable updates without logging every network packet.
+	static int received = 0, missing = 0;
+	static float nextLog = 0.0f;
+	++received;
+	if (!usable)
+		++missing;
+	const float now = gEnv->pTimer->GetCurrTime();
+	if (now >= nextLog)
+	{
+		CryLogAlways("[CoopAIMove] client received=%d missing_or_wrong_type=%d last=%u", received, missing, params.id);
+		received = missing = 0;
+		nextLog = now + 10.0f;
+	}
+	if (usable)
+	{
+		CPlayer* player = static_cast<CPlayer*>(pActor);
+		player->CoopApplyAIInput(params.stance, params.move, params.look, params.sprint, params.aiming);
+		// Only update persistent actions. Replaying one-shot signals here would restart them.
+		if (!gEnv->bServer && player->GetHealth() > 0 && !player->GetLinkedVehicle() && !params.action.empty())
+			if (IAnimationGraphState* graph = player->GetAnimationGraphState())
+			{
+				const IAnimationGraphState::InputID id = graph->GetInputId("Action");
+				if (id != (IAnimationGraphState::InputID)-1)
+				{
+					char current[256] = "";
+					graph->GetInput(id, current);
+					if (params.action != current)
+						graph->SetInput(id, params.action.c_str());
+				}
+			}
+	}
 	return true;
 }
 

@@ -269,8 +269,18 @@ bool CIronSight::CanZoom() const
 //------------------------------------------------------------------------
 bool CIronSight::StartZoom(bool stayZoomed, bool fullZoomout, int zoomStep)
 {
+	// Compare the local press with the start or rejection of the zoom transition.
+	if (gEnv->bMultiplayer && !gEnv->bServer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsClient())
+		CryLogAlways("[CoopZoom] start %.3f weapon=%s busy=%d zooming=%d duration=%.3f",
+			gEnv->pTimer->GetCurrTime(), m_pWeapon->GetEntity()->GetName(),
+			(int)m_pWeapon->IsBusy(), (int)IsZooming(), m_zoomparams.zoom_in_time);
 	if (m_pWeapon->IsBusy() || (IsToggle() && IsZooming()))
+	{
+		// Distinguish a rejected press from network or animation delays.
+		if (gEnv->bMultiplayer && !gEnv->bServer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsClient())
+			CryLogAlways("[CoopZoom] rejected t=%.3f weapon=%s busy=%d toggle=%d zooming=%d", gEnv->pTimer->GetCurrTime(), m_pWeapon->GetEntity()->GetName(), (int)m_pWeapon->IsBusy(), (int)IsToggle(), (int)IsZooming());
 		return false;
+	}
 	CActor *pActor = m_pWeapon->GetOwnerActor();
 	if (pActor && pActor->GetScreenEffects() != 0)
 	{
@@ -908,11 +918,11 @@ float CIronSight::GetSensitivityFromFoVScale(float scale) const
 float CIronSight::GetHBobFromFoVScale(float scale) const
 {
 	float mag = GetMagFromFoVScale(scale);
-	if (mag <= 1.001f)
+	if (!m_zoomingIn && mag <= 1.001f)
 		return 1.0f;
 
 	// как быстро номад будет сводить целик с мушкой. В ванили возвращаемое
-	// значение было поделено единицей: 1 / (mag * m_zoomparams.hbob_ratio)
+	// значение было поделено единицей: 1.0f/(mag*m_zoomparams.hbob_ratio);
 	// было (ваниль):
 	return g_pGameCVars->g_ironSightInertiaMultiplayer / (mag * m_zoomparams.hbob_ratio);
 }

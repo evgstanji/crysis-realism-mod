@@ -132,11 +132,11 @@ void SCVars::InitCVars(IConsole *pConsole)
 	// CXP: усиленный прыжок в СИЛЕ только по удержанию кнопки дольше этого времени
 	pConsole->Register("g_strengthJumpHoldTime", &g_strengthJumpHoldTime, 0.25f, 0, "CXP: hold time (sec) of jump key in strength mode to perform strength jump");
 	// CXP: стоимость единиц энергии для усиленного прыжка в режиме СИЛЫ
-	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 70.0f, 0, "CXP: cost of jump in strenght mode");
+	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 10.0f, 0, "CXP: cost of jump in strenght mode");
 
 	pConsole->Register("g_weaponInertiaMultiplayer", &g_weaponInertiaMultiplayer, -2.5f, 0, "CXP: lag weapon behind the camera");
 
-	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 1.4f, 0, "CXP: lag in iron sight. 1.0 - vanila");
+	pConsole->Register("g_ironSightInertiaMultiplayer", &g_ironSightInertiaMultiplayer, 1.0f, 0, "CXP: lag in iron sight. 1.0 - vanila");
 	// CXP: кратность приближения простого прицела (не оптики). 1.0 = без изменения FOV, 1.1 - как ваниль SOCOM
 	pConsole->Register("g_ironSightFovScale", &g_ironSightFovScale, 1.0f, 0, "CXP: iron sight (non-scope) magnification. 1.0 = no FOV zoom");
 	// CXP: вес и гравитация трупов - чтобы не летали как вата от попаданий

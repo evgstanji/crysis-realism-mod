@@ -524,15 +524,8 @@ namespace
 					target = pGraph->GetGraphEntity(1);
 				if (target != vehicleId)
 					continue;
-				IVehicleEventListener* pListener = dynamic_cast<IVehicleEventListener*>(pData->GetNode());
-				if (!pListener)
-					continue;
-				if (op == eNode_Restore)
-				{
-					pVehicle->RegisterVehicleEventListener(pListener, "CXPVehicleOut");
-					++done;
-					continue;
-				}
+
+				CryLogAlways("[DBG_VDN] 1: matched nodeId=%d graph=%s op=%d", (int)nodeId, pGraphEntity->GetName(), op);
 				if (op == eNode_Fire)
 				{
 					SFlowNodeConfig config;
@@ -542,11 +535,10 @@ namespace
 						if (stricmp(config.pOutputPorts[p].name, "Destroyed"))
 							continue;
 						pGraph->ActivatePort(SFlowAddress(nodeId, (TFlowPortId)p, true), true);
+						++done;
 						break;
 					}
 				}
-				pVehicle->UnregisterVehicleEventListener(pListener);
-				++done;
 			}
 		}
 		return done;

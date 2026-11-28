@@ -1734,7 +1734,7 @@ void CGameRules::CoopBroadcastObjective(const char* id, int status, EntityId tra
 }
 
 //------------------------------------------------------------------------
-void CGameRules::CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint)
+void CGameRules::CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action)
 {
 	CoopAIMoveParams params;
 	params.id = id;
@@ -1742,6 +1742,8 @@ void CGameRules::CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, con
 	params.move = move;
 	params.look = look;
 	params.sprint = sprint;
+	params.aiming = aiming;
+	params.action = action;
 	GetGameObject()->InvokeRMI(ClCoopAIMove(), params, eRMI_ToRemoteClients);
 }
 

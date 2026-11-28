@@ -295,6 +295,8 @@ struct CThrow::ThrowAction
 
 void CThrow::DoThrow()
 {
+	if (gEnv->bMultiplayer)
+		CryLogAlways("[CoopThrow] animation t=%.3f server=%d owner=%u delay=%.3f", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetOwnerId(), m_throwparams.delay);
 	if (CoopAI::IsCoopSession() && m_pWeapon->GetOwnerActor())
 	{
 		IAnimationGraphState* pGraph = m_pWeapon->GetOwnerActor()->GetAnimationGraphState();
@@ -442,6 +444,8 @@ void CThrow::DoDrop()
 //-----------------------------------------------------
 void CThrow::ThrowGrenade()
 {
+	if (gEnv->bMultiplayer)
+		CryLogAlways("[CoopThrow] projectile t=%.3f server=%d owner=%u", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetOwnerId());
 	//Grenade speed scale is always one (for player)
 	if(CPlayer *pPlayer = static_cast<CPlayer*>(m_pWeapon->GetOwnerActor()))
 	{

@@ -1177,6 +1177,9 @@ bool COffHand::OnActionDrop(EntityId actorId, const ActionId& actionId, int acti
 //------------
 bool COffHand::OnActionThrowGrenade(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
+	// Match the local input to the throw and projectile entries in the log.
+	if (gEnv->bMultiplayer)
+		CryLogAlways("[CoopThrow] input t=%.3f server=%d actor=%u mode=%d", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, actorId, activationMode);
 	return ProcessOffHandActions(eOHA_THROW_GRENADE,INPUT_DEF,activationMode);
 }
 

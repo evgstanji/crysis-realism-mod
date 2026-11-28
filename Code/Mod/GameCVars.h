@@ -100,6 +100,13 @@ struct SCVars
 	// CXP: 1 = журнал урона технике - на каждое попадание и взрыв какой узел машины сколько получил
 	int   g_cxpVehicleDamageLog;
 	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
+	// CXP coop: variables also used by the solo configuration.
+	float cl_cxpWeaponMass;				// W03: the weapon lags behind the body when it starts and stops; 0 = off, 0.3 = normal
+	float cl_cxpShotKick;				// W09: the weapon goes back into the shoulder on every shot; 0 = off, 1 = normal
+	float cl_cxpHitHands;				// W13: a hit jolts the weapon and the camera does not roll; 0 = the old shake with roll, 1 = normal
+	int   g_cxpTankAIHold;					// CXP_VEH 46: 1 = a bot's cannon fires only when its barrel is on the target
+	float g_cxpTankAIHoldAngle;			// CXP_VEH 46: how close, degrees
+	float hud_cxpRangefinder;			// CXP_IMM 14: how far the binocular rangefinder measures along the centre of the view, metres; 0 = as in vanilla (300 m, to the pivot of an entity)
 	int   g_cxpCoopDifficulty;
 	// CXP: звук пролёта пули - в каком радиусе от головы слышна сверхзвуковая пуля, м (ваниль 4.7),
 	// и журнал пролётов

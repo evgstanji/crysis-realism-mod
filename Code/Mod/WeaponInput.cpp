@@ -448,6 +448,11 @@ bool CWeapon::OnActionZoomOut(EntityId actorId, const ActionId& actionId, int ac
 //----------------------------------------------------------
 bool CWeapon::OnActionZoom(EntityId actorId, const ActionId& actionId, int activationMode, float value)
 {
+	// Log the local press before any weapon-state checks can reject it.
+	if (gEnv->bMultiplayer && !gEnv->bServer && activationMode == eAAM_OnPress)
+		CryLogAlways("[CoopZoom] press %.3f weapon=%s busy=%d reload=%d raised=%d",
+			gEnv->pTimer->GetCurrTime(), GetEntity()->GetName(), (int)IsBusy(),
+			m_fm ? (int)m_fm->IsReloading() : -1, (int)m_weaponRaised);
 	COffHand * offHandWeapon = NULL;
 	bool isOffHandSelected = false;
 	GetOffHandInfo(this,isOffHandSelected,&offHandWeapon);

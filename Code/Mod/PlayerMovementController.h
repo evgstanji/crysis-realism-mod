@@ -43,6 +43,8 @@ public:
 
 	virtual void Serialize(TSerialize &ser);
 
+	// Coop sends the host's actual aim state, not just its look direction.
+	bool CoopIsAiming() const { return m_usingAimIK; }
 	ILINE void StrengthJump(bool strengthJump) { m_strengthJump=strengthJump; };
 	ILINE bool ShouldStrengthJump() const { return m_strengthJump; };
 	ILINE void ClearStrengthJump() { m_strengthJump=false; };

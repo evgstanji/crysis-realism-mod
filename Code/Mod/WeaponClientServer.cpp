@@ -226,6 +226,9 @@ void CWeapon::RequestStopFire()
 //------------------------------------------------------------------------
 void CWeapon::RequestReload()
 {
+	// Trace the local request and subsequent server confirmation separately.
+	if (gEnv->bMultiplayer)
+		CryLogAlways("[CoopReload] request t=%.3f server=%d weapon=%s owner=%u", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, GetEntity()->GetName(), GetOwnerId());
 	IActor *pActor=m_pGameFramework->GetClientActor();
 	if ((!pActor || pActor->IsClient()) && IsClient())
 		GetGameObject()->InvokeRMI(SvRequestReload(), EmptyParams(), eRMI_ToServer);
@@ -381,6 +384,7 @@ IMPLEMENT_RMI(CWeapon, SvRequestShoot)
 		static ray_hit rh;
 
 		IEntity* pEntity = NULL;
+		bool shotSent = false;
 		if ( gEnv->pPhysicalWorld->RayWorldIntersection(params.pos, params.dir*4096.0f, ent_all & ~ent_terrain, rwi_stop_at_pierceable|rwi_ignore_back_faces, &rh, 1) )
 			pEntity = gEnv->pEntitySystem->GetEntityFromPhysics(rh.pCollider);
 		if (pEntity)
@@ -397,10 +401,17 @@ IMPLEMENT_RMI(CWeapon, SvRequestShoot)
 					GetGameObject()->InvokeRMIWithDependentObject(CWeapon::ClShootX(), ClShootXParams(pEntity->GetId(), hit0, hitLocal, params.predictionHandle),
 						eRMI_ToOtherClients|eRMI_NoLocalCalls, pEntity->GetId(), m_pGameFramework->GetGameChannelId(pNetChannel));
 
+					shotSent = true;
 				}
 			}
 		}
-		else
+		// Sample the delivery path to identify missed visual shot events.
+		static int shotCount = 0;
+		if (++shotCount <= 20 || shotCount % 100 == 0)
+			CryLogAlways("[CoopDiag] player shot server count=%d weapon=%s hit=%s dependent=%d",
+				shotCount, GetEntity()->GetName(), pEntity ? pEntity->GetName() : "none", (int)shotSent);
+		// A hit on an unbound object still needs the ordinary shot event.
+		if (!shotSent)
 			GetGameObject()->InvokeRMI(CWeapon::ClShoot(), ClShootParams(params.hit, params.predictionHandle), 
 				eRMI_ToOtherClients|eRMI_NoLocalCalls, m_pGameFramework->GetGameChannelId(pNetChannel));
 
@@ -460,6 +471,10 @@ IMPLEMENT_RMI(CWeapon, SvRequestShootEx)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CWeapon, ClShoot)
 {
+	// Sample ordinary player-shot delivery without logging every bullet.
+	static int count = 0;
+	if (++count <= 20 || count % 100 == 0)
+		CryLogAlways("[CoopDiag] player shot client ordinary count=%d weapon=%s owner=%u", count, GetEntity()->GetName(), GetOwnerId());
 	NetShoot(params.hit, params.predictionHandle);
 
 	return true;
@@ -468,6 +483,9 @@ IMPLEMENT_RMI(CWeapon, ClShoot)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CWeapon, ClShootX)
 {
+	static int count = 0;
+	if (++count <= 20 || count % 100 == 0)
+		CryLogAlways("[CoopDiag] player shot client dependent count=%d weapon=%s target=%u exists=%d", count, GetEntity()->GetName(), params.eid, gEnv->pEntitySystem->GetEntity(params.eid) ? 1 : 0);
 	if (IEntity* pEntity = gEnv->pEntitySystem->GetEntity(params.eid))
 	{
 		Vec3 hit = pEntity->GetWorldTM() * params.hit;
@@ -611,6 +629,7 @@ IMPLEMENT_RMI(CWeapon, ClSetFireMode)
 IMPLEMENT_RMI(CWeapon, SvRequestReload)
 {
 	CHECK_OWNER_REQUEST();
+	CryLogAlways("[CoopReload] server received t=%.3f weapon=%s owner=%u channel=%d", gEnv->pTimer->GetCurrTime(), GetEntity()->GetName(), GetOwnerId(), m_pGameFramework->GetGameChannelId(pNetChannel));
 	
 	bool ok=true;
 	CActor *pActor=GetActorByNetChannel(pNetChannel);
@@ -651,6 +670,7 @@ IMPLEMENT_RMI(CWeapon, ClReload)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CWeapon, ClEndReload)
 {
+	CryLogAlways("[CoopReload] client confirmation t=%.3f weapon=%s owner=%u mode=%d", gEnv->pTimer->GetCurrTime(), GetEntity()->GetName(), GetOwnerId(), m_fm ? 1 : 0);
 	if(m_fm)
 		m_fm->NetEndReload();
 

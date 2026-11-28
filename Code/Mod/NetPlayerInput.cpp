@@ -43,7 +43,7 @@ static Vec3 HermiteInterpolate( float s, const Vec3& p1, const Vec3& t1, const V
 
 
 
-CNetPlayerInput::CNetPlayerInput( CPlayer * pPlayer ) : m_pPlayer(pPlayer)
+CNetPlayerInput::CNetPlayerInput( CPlayer * pPlayer ) : m_pPlayer(pPlayer), m_coopAIAiming(false)
 {
 }
 
@@ -121,7 +121,11 @@ void CNetPlayerInput::PreUpdate()
 		}
 
 		moveRequest.SetLookTarget( lookTarget );
-		moveRequest.SetAimTarget( lookTarget );
+		// A mirrored AI must not aim merely because it is looking somewhere.
+		if (!m_pPlayer->IsPlayer() && !gEnv->bServer && !m_coopAIAiming)
+			moveRequest.ClearAimTarget();
+		else
+			moveRequest.SetAimTarget( lookTarget );
 		if (m_curInput.deltaMovement.GetLengthSquared() > sqr(0.2f)) // 0.2f is almost stopped
 			moveRequest.SetBodyTarget( distantTarget );
 		else
@@ -257,7 +261,10 @@ void CNetPlayerInput::DoSetState(const SSerializedPlayerInput& input )
 	//else
 	{
 		moveRequest.SetLookTarget( m_pPlayer->GetEntity()->GetWorldPos() + 10.0f * m_curInput.lookDirection );
-		moveRequest.SetAimTarget(moveRequest.GetLookTarget());
+		if (!m_pPlayer->IsPlayer() && !gEnv->bServer && !m_coopAIAiming)
+			moveRequest.ClearAimTarget();
+		else
+			moveRequest.SetAimTarget(moveRequest.GetLookTarget());
 	}
 
 	float pseudoSpeed = 0.0f;

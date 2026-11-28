@@ -28,6 +28,7 @@ public:
 
 	virtual void Reset();
 	virtual void DisableXI(bool disabled);
+	void SetCoopAIAiming(bool aiming) { m_coopAIAiming = aiming; }
 
 	virtual void GetMemoryStatistics(ICrySizer * s) {s->Add(*this);}
 
@@ -42,6 +43,7 @@ public:
 
 private:
 	CPlayer * m_pPlayer;
+	bool m_coopAIAiming;
 	SSerializedPlayerInput m_curInput;
 
 	void DoSetState( const SSerializedPlayerInput& input );

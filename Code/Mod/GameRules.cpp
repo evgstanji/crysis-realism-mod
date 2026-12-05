@@ -16,6 +16,7 @@
 #include "GameRules.h"
 #include "CoopAgent.h"
 #include "CoopProps.h"
+#include "CoopSave.h"
 #include "CoopText.h"
 #include "CXPVehicleFire.h"	// CXP_VEH 36: burning vehicles
 #include "CXPAIFear.h"	// CXP: страх солдат ИИ
@@ -911,7 +912,14 @@ CActor *CGameRules::SpawnPlayer(int channelId, const char *name, const char *cla
 
 	CActor *pActor=GetActorByChannelId(channelId);
 	if (!pActor)
-		pActor = static_cast<CActor *>(m_pActorSystem->CreateActor(channelId, VerifyName(name).c_str(), className, pos, Quat(angles), Vec3(1, 1, 1)));
+	{
+		EntityId id = 0;
+		if (CoopAI::IsCoopSession())
+			if (INetChannel* pChannel = m_pGameFramework->GetNetChannel(channelId))
+				if (!pChannel->IsLocal())
+					id = CoopSave::RemotePlayerSpawnId();
+		pActor = static_cast<CActor *>(m_pActorSystem->CreateActor(channelId, VerifyName(name).c_str(), className, pos, Quat(angles), Vec3(1, 1, 1), id));
+	}
 
 	return pActor;
 }
@@ -1734,10 +1742,11 @@ void CGameRules::CoopBroadcastObjective(const char* id, int status, EntityId tra
 }
 
 //------------------------------------------------------------------------
-void CGameRules::CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action)
+void CGameRules::CoopSendAIMove(const IEntity& actor, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action)
 {
 	CoopAIMoveParams params;
-	params.id = id;
+	params.id = actor.GetId();
+	params.name = actor.GetName();
 	params.stance = stance;
 	params.move = move;
 	params.look = look;
@@ -1867,10 +1876,11 @@ void CGameRules::CoopSendSyncToServer(int kind, int op, EntityId entity, const c
 }
 
 //------------------------------------------------------------------------
-void CGameRules::CoopSendShot(EntityId shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
+void CGameRules::CoopSendShot(const IEntity& shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
 {
 	CoopShotParams params;
-	params.shooter = shooter;
+	params.shooter = shooter.GetId();
+	params.shooterName = shooter.GetName();
 	params.weapon = weapon;
 	params.pos = pos;
 	params.dir = dir;

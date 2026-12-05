@@ -5,6 +5,7 @@
 -- then state-specific functions (DefaultState wipes them).
 --------------------------------------------------------------------------
 Script.LoadScript("scripts/coop/coopconfig.lua", 1, 1);
+Script.LoadScript("scripts/coop/coopdefense.lua", 1, 1);
 
 local C = CoopConfig;
 
@@ -345,8 +346,12 @@ function TeamInstantAction:CoopRecordAnchor()
 	end
 end
 
--- returns pos, angles, foundLeaderOrAnchor
+-- returns pos, angles, foundLeaderOrAnchor, checkTerrain
 function TeamInstantAction:CoopGetSpawnTransform(player)
+	local outpost, variant = CoopDefense.Outpost();
+	if (outpost and variant == "school") then
+		return CoopDefense.SchoolSpawn(self, player, outpost);
+	end
 	local basePos, baseAng;
 	local leader = self:CoopGetLeader(player.id);
 	if (leader and self.coopWorldReady and (self:CoopIsSettled(leader) or (self.coopRelaxedSpawn and self:CoopIsInWorld(leader))
@@ -357,22 +362,36 @@ function TeamInstantAction:CoopGetSpawnTransform(player)
 		basePos = CopyVec(self.coopAnchor.pos);
 		baseAng = CopyVec(self.coopAnchor.ang);
 	else
-		-- nobody to spawn next to: behave like SinglePlayer (0,0,0) and let the
-		-- level flowgraph (Game:LocalPlayer) place the host
-		return { x=0, y=0, z=0 }, { x=0, y=0, z=0 }, false;
+		if (not outpost) then
+			-- Story flowgraphs place the first player on levels without a team spawn.
+			return { x=0, y=0, z=0 }, { x=0, y=0, z=0 }, false;
+		end
+		basePos, baseAng = CopyVec(outpost:GetWorldPos()), CopyVec(outpost:GetAngles());
+		if (not leader) then return basePos, baseAng, true; end
 	end
 
-	self.coopSpawnSlot = (self.coopSpawnSlot or 0) + 1;
-	if (self.coopSpawnSlot > C.SPAWN_SLOTS) then
-		self.coopSpawnSlot = 1;
+	local baseTerrain = System.GetTerrainElevation(basePos);
+	local checkTerrain = basePos.z >= baseTerrain - 1;
+	for i = 1, C.SPAWN_SLOTS do
+		self.coopSpawnSlot = (self.coopSpawnSlot or 0) % C.SPAWN_SLOTS + 1;
+		local angle = self.coopSpawnSlot * (2 * math.pi / C.SPAWN_SLOTS);
+		local pos = {
+			x = basePos.x + math.cos(angle) * C.SPAWN_RADIUS,
+			y = basePos.y + math.sin(angle) * C.SPAWN_RADIUS,
+			z = basePos.z + C.SPAWN_Z_OFFSET,
+		};
+		-- A leader underground has a level floor below the terrain heightmap.
+		if (not checkTerrain) then
+			return pos, baseAng, true, false;
+		end
+		local terrain = System.GetTerrainElevation(pos);
+		if (terrain <= basePos.z + 3) then
+			pos.z = math.max(pos.z, terrain + C.SPAWN_Z_OFFSET);
+			return pos, baseAng, true, true;
+		end
 	end
-	local angle = self.coopSpawnSlot * (2 * math.pi / C.SPAWN_SLOTS);
-	local pos = {
-		x = basePos.x + math.cos(angle) * C.SPAWN_RADIUS,
-		y = basePos.y + math.sin(angle) * C.SPAWN_RADIUS,
-		z = basePos.z + C.SPAWN_Z_OFFSET,
-	};
-	return pos, baseAng, true;
+	basePos.z = math.max(basePos.z, baseTerrain) + C.SPAWN_Z_OFFSET;
+	return basePos, baseAng, true, true;
 end
 
 --------------------------------------------------------------------------
@@ -389,7 +408,7 @@ function TeamInstantAction:RevivePlayer(channelId, player, keepEquip, atPos, atA
 
 	self:AutoAssignTeam(player);
 	local teamId = self:CoopTeamId();
-	local pos, ang, found = self:CoopGetSpawnTransform(player);
+	local pos, ang, found, checkTerrain = self:CoopGetSpawnTransform(player);
 	-- revived by a teammate: where he fell (see section 15)
 	if (atPos) then
 		pos, ang, found = atPos, atAng or ang, true;
@@ -459,6 +478,10 @@ function TeamInstantAction:RevivePlayer(channelId, player, keepEquip, atPos, atA
 
 	self.game:RevivePlayer(player.id, pos, ang, teamId, not keepEquip);
 	player:UpdateAreas();
+
+	if (found and checkTerrain and not isHost and not atPos) then
+		self:CoopWatchFall(player, pos, nil, true);
+	end
 
 	if (self.coopFirstSpawnPoint) then
 		local spawn = self.coopFirstSpawnPoint;
@@ -542,6 +565,10 @@ function TeamInstantAction:EquipPlayer(actor, additionalEquip)
 			self.coopDeferredEquipSet[actor.id] = true;
 			table.insert(self.coopDeferredEquip, actor.id);
 		end
+		return;
+	end
+	if (CoopDefense.Outpost()) then
+		CoopDefense.EquipPlayer(actor);
 		return;
 	end
 	-- never wipe the inventory: the level scripts hand out and check the
@@ -746,7 +773,7 @@ function TeamInstantAction:ProcessActorDamage(hit)
 		local shooter = hit.shooter;
 		if (shooter and shooter.actor and (not shooter.actor:IsPlayer()) and AI and AI.ProcessBalancedDamage) then
 			local raw = hit.coopAIDamage or hit.damage;
-			damage = AI.ProcessBalancedDamage(shooter.id, target.id, raw, hit.type) or raw;
+			damage = SinglePlayer:CxpPlayerDamageFromAI(hit, raw);
 		end
 		damage = damage * (1 - SinglePlayer.GetDamageAbsorption(self, target, hit));
 		-- the AI companion (started by this game) is a buddy: it takes less
@@ -1348,6 +1375,9 @@ end
 function TeamInstantAction.Server.InGame:OnTick()
 	InstantAction.Server.InGame.OnTick(self);
 	self:CoopTick();
+	if (self.coopDefense and not g_coopLoading) then
+		CoopDefense.Tick(self);
+	end
 end
 
 function TeamInstantAction.Server.InGame:OnBeginState()
@@ -1355,7 +1385,14 @@ function TeamInstantAction.Server.InGame:OnBeginState()
 	self:CoopEnsureAIRunning();
 	self:ResetTime();
 	self:StartTicking();
-	self:ResetPlayers();
+	if (CoopDefense.Outpost()) then
+		if (not self.coopDefense) then self:CoopDefenseRestore(0); end
+	else
+		self.coopDefense = nil;
+		self.coopDefenseClearedWaves = nil;
+		self.coopDefenseBudget = nil;
+		self:ResetPlayers();
+	end
 	self:ResetTeamScores();
 
 	CoopLog("InGame: map="..tostring(System.GetCVar("sv_map")).." sv_AISystem="..tostring(System.GetCVar("sv_AISystem"))
@@ -1370,6 +1407,11 @@ function TeamInstantAction.Server.InGame:OnBeginState()
 	end
 end
 
+function TeamInstantAction:CoopDefenseRestore(waves, moveToOutpost, points)
+	CoopDefense.Reset(self, waves, points and points > 0 and points or nil);
+	if (moveToOutpost) then CoopDefense.MoveTeamToOutpost(self); end
+end
+
 function TeamInstantAction.Client.InGame:OnBeginState()
 	InstantAction.Client.InGame.OnBeginState(self);
 	if (CoopInstallUseForwarding) then CoopInstallUseForwarding(); end
@@ -1379,6 +1421,7 @@ function TeamInstantAction.Server.InGame:OnUpdate(frameTime)
 	TeamInstantAction.Server.OnUpdate(self, frameTime);
 	self:CheckTimeLimit();
 	self:CoopUpdateRevives();
+	if (not g_coopLoading) then CoopDefense.SpawnPending(self); end
 end
 
 function TeamInstantAction.Server.PostGame:OnBeginState()
@@ -1955,7 +1998,8 @@ function TeamInstantAction:CoopTickDowned()
 	end
 	if (not self.coopAllDownAt) then
 		self.coopAllDownAt = _time + C.ALL_DOWN_DELAY;
-		CoopLog("everybody is down: back to the last checkpoint in "..C.ALL_DOWN_DELAY.." s");
+		local recovery = self.coopDefense and "retrying the wave in " or "back to the last checkpoint in ";
+		CoopLog("everybody is down: "..recovery..C.ALL_DOWN_DELAY.." s");
 		HUD.CoopReviveState(4, NULL_ENTITY, NULL_ENTITY, C.ALL_DOWN_DELAY);
 	elseif (_time >= self.coopAllDownAt) then
 		self.coopAllDownAt = nil;
@@ -2029,9 +2073,9 @@ end
 -- A player put back on their feet (revived, back at the checkpoint) who
 -- falls through the ground goes next to the teammate who revived them, or
 -- back to the same place higher up; watched for a few seconds (CoopTick)
-function TeamInstantAction:CoopWatchFall(p, pos, reviver)
+function TeamInstantAction:CoopWatchFall(p, pos, reviver, checkTerrain)
 	self.coopFallWatch = self.coopFallWatch or {};
-	self.coopFallWatch[p.id] = { pos = CopyVec(pos), by = reviver and reviver.id, t = _time, tries = 0 };
+	self.coopFallWatch[p.id] = { pos = CopyVec(pos), by = reviver and reviver.id, t = _time, tries = 0, checkTerrain = checkTerrain };
 end
 
 function TeamInstantAction:CoopTickFallWatch()
@@ -2040,7 +2084,8 @@ function TeamInstantAction:CoopTickFallWatch()
 	end
 	for id, w in pairs(self.coopFallWatch) do
 		local p = System.GetEntity(id);
-		if (not p or not p.actor or p:IsDead() or _time - w.t > 8) then
+		if (not p or not p.actor or p:IsDead() or _time - w.t > 8
+			or (w.checkTerrain and p.actor:GetLinkedVehicleId())) then
 			self.coopFallWatch[id] = nil;
 		else
 			local now = p:GetWorldPos(g_Vectors.temp_v1);
@@ -2052,6 +2097,23 @@ function TeamInstantAction:CoopTickFallWatch()
 			-- old place for a tick after a put-back
 			if (dx * dx + dy * dy > 400 and _time - w.t > 1.5) then
 				self.coopFallWatch[id] = nil;
+			elseif (w.checkTerrain) then
+				-- Outdoor join: a real descent along a slope or onto a static
+				-- floor below the heightmap should not send the player back.
+				local terrain = System.GetTerrainElevation(now);
+				if (now.z < terrain - 2 and now.z < w.pos.z - 2
+					and Physics.RayWorldIntersection({ x = now.x, y = now.y, z = now.z + 0.5 }, { x = 0, y = 0, z = -3 },
+						1, ent_static, id, nil, g_HitTable) == 0) then
+					local to = CopyVec(w.pos);
+					to.z = math.max(to.z, System.GetTerrainElevation(to)) + 1 + w.tries;
+					CoopLog(string.format("%s fell below terrain after spawning (z %.1f, terrain %.1f): moved back to spawn",
+						tostring(p:GetName()), now.z, terrain));
+					self.game:MovePlayer(id, to, p:GetWorldAngles(g_Vectors.temp_v2));
+					w.tries = w.tries + 1;
+					if (w.tries == 3) then
+						self.coopFallWatch[id] = nil;
+					end
+				end
 			elseif (now.z < w.pos.z - 8) then
 				local by = w.by and System.GetEntity(w.by);
 				local to, ang;
@@ -2129,19 +2191,28 @@ end
 
 -- everybody is down: as in single player, the last checkpoint is loaded:
 -- the world, the story and the objectives as they were there, and what
--- everybody carried (the friends join again by themselves). With no
--- checkpoint yet (C.ALL_DOWN_LOAD off, or the campaign has none) the team
--- comes back where it was at the last checkpoint, with what it carries now
+-- everybody carried. If the checkpoint cannot be loaded with the team
+-- connected, revive the players at their last checkpoint positions.
 function TeamInstantAction:CoopBackToCheckpoint()
-	-- (asked once: the load restarts the level; not under way a minute later:
-	-- the old way)
+	if (self.coopDefense) then
+		CoopDefense.Retry(self);
+		self:CoopReviveAllDowned("defense retry");
+		HUD.CoopReviveState(6, NULL_ENTITY, NULL_ENTITY, C.BACK_FADE_TIME);
+		return;
+	end
 	if (C.ALL_DOWN_LOAD and not self.coopLoadAsked and HUD.CoopLoadCheckpoint and HUD.CoopLoadCheckpoint()) then
 		self.coopLoadAsked = _time;
 		CoopLog("everybody is down: the last checkpoint is loaded");
 		self.game:SendTextMessage(TextMessageInfo, "Loading the last checkpoint", TextMessageToAll);
 		return;
 	end
-	local list, others = {}, 0;
+	self:CoopRestoreDownedAtCheckpoint();
+end
+
+function TeamInstantAction:CoopRestoreDownedAtCheckpoint()
+	self.coopLoadAsked = nil;
+	self.coopAllDownAt = nil;
+	local list = {};
 	for i,p in ipairs(self.game:GetPlayers() or {}) do
 		if (CoopInGame(p) and p:IsDead()) then
 			if (p.id == g_localActorId) then

@@ -3,6 +3,7 @@
 #include "CXPAIFear.h"
 #include "Game.h"
 #include "GameCVars.h"
+#include "CoopAI.h"
 #include <IAgent.h>
 #include <IAISystem.h>
 #include <IEntitySystem.h>
@@ -15,6 +16,7 @@
 #include "Actor.h"
 #include "Player.h"
 #include "Item.h"
+#include "Weapon.h"
 #include <map>
 #include <vector>
 
@@ -26,9 +28,9 @@ namespace
 	// рядом, гибель товарищей) делится ещё на поддержку своих рядом: солдаты, нанокостюмы, живая техника.
 	const float kBulletClose = 12.0f;       // вражеская пуля прошла ближе kBulletCloseDist - прямой огонь
 	const float kBulletNear = 6.0f;         // ... ближе kBulletNearDist - рядом (косвенное)
-	const float kBulletPerSecond = 30.0f;   // пули рядом дают не больше этого за секунду (до множителя)
-	const float kWoundBase = 15.0f;         // ранение: 15 + 50 * урон / наибольшее здоровье,
-	const float kWoundPerHealth = 50.0f;    // но не больше 60 (до множителя)
+	const float kBulletPerSecond = 20.0f;   // пули рядом дают не больше этого за секунду (до множителя)
+	const float kWoundBase = 4.0f;         // ранение: 4 + 80 * урон / наибольшее здоровье,
+	const float kWoundPerHealth = 80.0f;    // но не больше 60 (до множителя)
 	const float kWoundMax = 60.0f;
 	const float kComradeClose = 35.0f;      // товарищ погиб ближе kComradeCloseDist (прямое: на глазах)
 	const float kComradeNear = 12.0f;       // ... ближе kComradeNearDist
@@ -80,6 +82,12 @@ namespace
 	const int   kRadioMaxListeners = 5;     // ... и за один раз слышат столько ближайших (радиус - g_cxpAIRadioDist)
 	const float kCloseFireBurst = 0.8f;     // прямой огонь вблизи держится столько секунд
 	const float kCloseFireGap = 0.35f;      // вблизи вмешиваться, если не стрелял столько секунд
+	const float kPistolRange = 25.0f;
+	const float kSniperSwitchBack = 20.0f;  // WatchTowerGuard draws its pistol at 15 m.
+	const float kCombatInterval = 0.15f;
+	const float kSniperAimTime = 0.65f;
+	const float kSniperShotPause = 2.2f;
+	const float kSniperRetry = 0.3f;
 	const float kCorpseRestSpeed = 0.5f;    // труп считается лёгшим, м/с
 	const float kCorpseFlySpeed = 3.0f;     // труп снова летит (взрыв, бросок), м/с
 	// CXP_AI_9: граната рядом
@@ -156,6 +164,17 @@ namespace
 		float blindFireStart; // с какого момента стреляет, не видя цели (-1 - не стреляет)
 		bool  blindFireDone;  // отстрелял положенное вслепую и ждёт, пока снова увидит цель
 		int   blindFireMode;  // какой режим огня выключен; вернуть, когда снова увидит цель
+		float combatCheck = -1.0f;
+		float baseAttackRange = 0.0f;
+		float appliedAttackRange = 0.0f;
+		EFireMode rangeHeldFire = FIREMODE_OFF;
+		bool sniper = false;
+		EntityId sniperTarget = 0;
+		float sniperSeenSince = 0.0f;
+		float sniperLastAttempt = -1.0f;
+		float combatLogAt = -1.0f;
+		float sniperHoldLogAt = -1.0f;
+		EntityId rangeHeldWeapon = 0;
 
 		SCXPFear() : value(0.0f), time(0.0f), bulletWindow(-100.0f), bulletAdded(0.0f), lastSeenTime(-1.0f),
 			areaFireLogged(false), hiding(false), hideSignalTime(-100.0f), support(1.0f), supportTime(-100.0f), hidePeak(0.0f), areaFireStart(-1.0f), flankTime(-100.0f), calmTime(-100.0f),
@@ -195,12 +214,16 @@ namespace
 		return pAI && pAI->GetAIType() != AIOBJECT_PLAYER && pAI->IsEnabled();
 	}
 
-	// Видит ли солдат этого стрелка прямо сейчас: стрелок - его цель, и цель видна.
+	IAIObject *ResolveTarget(IAIObject *pObserver, IAIObject *pTarget);
+
+	// A visual attention target may be a perception proxy owned by the shooter.
 	bool SeesShooter(IAIObject *pAI, IAIObject *pShooterAI)
 	{
 		IPipeUser *pPipeUser = pAI ? pAI->CastToIPipeUser() : 0;
-		return pPipeUser && pShooterAI && pPipeUser->GetAttentionTarget() == pShooterAI &&
-			pPipeUser->GetAttentionTargetType() == AITARGET_VISUAL;
+		if (!pPipeUser || !pShooterAI || pPipeUser->GetAttentionTargetType() != AITARGET_VISUAL)
+			return false;
+		IAIObject *pTarget = pPipeUser->GetAttentionTarget();
+		return pTarget == pShooterAI || ResolveTarget(pAI, pTarget) == pShooterAI;
 	}
 
 	float UnseenScale()
@@ -391,7 +414,6 @@ namespace
 	float AimScale(IEntity *pWeapon)
 	{
 		const char *name = (pWeapon && pWeapon->GetClass()) ? pWeapon->GetClass()->GetName() : "";
-		if (!stricmp(name, "DSG1")) return 0.25f;
 		if (!stricmp(name, "GaussRifle")) return 0.4f;
 		if (!stricmp(name, "SOCOM")) return 1.6f;
 		if (!stricmp(name, "Hurricane")) return 1.5f;
@@ -400,9 +422,27 @@ namespace
 	}
 
 	// Цель - игрок в режиме невидимости: на него реагирует штатная логика Crytek.
-	bool TargetCloaked(IAIObject *pTargetAI)
+	IAIObject *ResolveTarget(IAIObject *pObserver, IAIObject *pTarget)
 	{
-		IEntity *pTarget = pTargetAI ? pTargetAI->GetEntity() : 0;
+		if (pTarget && pTarget->GetAIType() != AIOBJECT_PLAYER)
+			if (IPuppet *pPuppet = pObserver->CastToIPuppet())
+				if (IAIObject *pOwner = pPuppet->GetEventOwner(pTarget))
+					return pOwner;
+		return pTarget;
+	}
+
+	IAIObject *VisibleHostileTarget(IAIObject *pObserver, IPipeUser *pPipe)
+	{
+		if (pPipe->GetAttentionTargetType() != AITARGET_VISUAL)
+			return 0;
+		IAIObject *pTarget = ResolveTarget(pObserver, pPipe->GetAttentionTarget());
+		return pTarget && pTarget->IsEnabled() && pObserver->IsHostile(pTarget, false) ? pTarget : 0;
+	}
+
+	bool TargetCloaked(IAIObject *pObserver, IAIObject *pTargetAI)
+	{
+		IAIObject *pOwner = ResolveTarget(pObserver, pTargetAI);
+		IEntity *pTarget = pOwner ? pOwner->GetEntity() : 0;
 		IActor *pActor = pTarget ? g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pTarget->GetId()) : 0;
 		if (!pActor)
 			return false;
@@ -441,7 +481,7 @@ namespace
 				if (!pOtherPipe || pOtherPipe->GetAttentionTargetType() == AITARGET_VISUAL)
 					continue;
 				SCXPFear &fo = s_fear[pOtherEntity->GetId()];
-				if (fo.hiding || (now >= fo.radioHeardTime && now - fo.radioHeardTime < kRadioHearCooldown))
+				if (fo.sniper || fo.hiding || (now >= fo.radioHeardTime && now - fo.radioHeardTime < kRadioHearCooldown))
 					continue;
 				float d2 = (pOtherEntity->GetWorldPos() - from).GetLengthSquared();
 				if (d2 > radius * radius)
@@ -658,6 +698,265 @@ namespace
 		return pScript && pScript->GetValue("Behaviour", behaviour) && behaviour->GetValue("Name", name) && name && strstr(name, "Avoid");
 	}
 
+	bool IsKoreanSoldier(IEntity *pEntity)
+	{
+		IScriptTable *pScript = pEntity->GetScriptTable();
+		SmartScriptTable props;
+		int species = 0;
+		const char *voice = 0;
+		return pScript && pScript->GetValue("Properties", props) && props->GetValue("species", species) && species == 1
+			&& props->GetValue("voiceType", voice) && voice && strcmp(voice, "enemy") == 0;
+	}
+
+	bool IsPrimaryGun(IItemSystem &items, IItem *pItem)
+	{
+		if (!pItem || !pItem->GetIWeapon())
+			return false;
+		const char *category = items.GetItemCategory(pItem->GetEntity()->GetClass()->GetName());
+		return category && strcmp(category, "medium") == 0;
+	}
+
+	IItem *FindPrimaryGun(CActor &actor, IItem *pSniperRifle)
+	{
+		if (pSniperRifle && pSniperRifle->CanSelect())
+			return pSniperRifle;
+		IInventory *pInventory = actor.GetInventory();
+		if (!pInventory)
+			return 0;
+		IItemSystem &items = *g_pGame->GetIGameFramework()->GetIItemSystem();
+		IItem *pLast = items.GetItem(pInventory->GetLastItem());
+		if (IsPrimaryGun(items, pLast) && pLast->GetOwnerId() == actor.GetEntityId() && pLast->CanSelect())
+			return pLast;
+		for (int i = 0; i < pInventory->GetCount(); ++i)
+		{
+			IItem *pItem = items.GetItem(pInventory->GetItem(i));
+			if (IsPrimaryGun(items, pItem) && pItem->CanSelect())
+				return pItem;
+		}
+		return 0;
+	}
+
+	void SetCombatRange(IAIActor &ai, SCXPFear &f, float range)
+	{
+		AgentParameters params = ai.GetParameters();
+		if (f.appliedAttackRange == 0.0f || params.m_fAttackRange != f.appliedAttackRange)
+			f.baseAttackRange = params.m_fAttackRange;
+		const float desired = range > 0.0f ? range : f.baseAttackRange;
+		if (params.m_fAttackRange != desired)
+		{
+			params.m_fAttackRange = desired;
+			ai.SetParameters(params);
+		}
+		f.appliedAttackRange = max(0.0f, range);
+	}
+
+	bool UseCampaignCombat()
+	{
+		return gEnv->bServer && (!gEnv->bMultiplayer || CoopAI::IsCoopSession());
+	}
+
+	// CryAI can hold the trigger for the entire visual contact. DSG1 is a Single
+	// fire mode and needs a fresh press after each round. Keep CryAI aiming
+	// and issue individual presses through the weapon's normal firing path.
+	void UpdateSniperFire(CWeapon &rifle, IPipeUser &pipe, SCXPFear &f, EntityId targetId, float now)
+	{
+		if (pipe.GetFireMode() != FIREMODE_AIM)
+			pipe.SetFireMode(FIREMODE_AIM);
+		if (f.sniperTarget != targetId || now < f.sniperSeenSince)
+		{
+			f.sniperTarget = targetId;
+			f.sniperSeenSince = now;
+		}
+		if (!targetId || now - f.sniperSeenSince < kSniperAimTime)
+			return;
+		if (now >= f.lastShotTime && now - f.lastShotTime < kSniperShotPause)
+			return;
+		if (now >= f.sniperLastAttempt && now - f.sniperLastAttempt < kSniperRetry)
+			return;
+		IFireMode *pFire = rifle.GetFireMode(rifle.GetCurrentFireMode());
+		if (!pFire || !pFire->CanFire(false))
+			return;
+
+		f.sniperLastAttempt = now;
+		rifle.StartFire();
+		rifle.StopFire();
+	}
+
+	void UpdateCampaignCombat(IEntity *pEntity, SCXPFear &f, float now)
+	{
+		if (now >= f.combatCheck && now - f.combatCheck < kCombatInterval)
+			return;
+		f.combatCheck = now;
+		if (!IsKoreanSoldier(pEntity))
+			return;
+		IAIObject *pAI = pEntity->GetAI();
+		IAIActor *pAIActor = pAI->CastToIAIActor();
+		IPipeUser *pPipe = pAI->CastToIPipeUser();
+		CActor *pActor = static_cast<CActor *>(g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pEntity->GetId()));
+		if (!pPipe || !pAIActor || !pActor || pActor->GetHealth() <= 0 || pActor->IsFallen() || pEntity->IsHidden() || pPipe->IsUsingPipe("action_shoot_at"))
+			return;
+
+		IAIObject *pVisibleEnemy = VisibleHostileTarget(pAI, pPipe);
+		const bool sees = pVisibleEnemy && !TargetCloaked(pAI, pVisibleEnemy);
+		const float dist = sees ? (pVisibleEnemy->GetPos() - pAI->GetPos()).GetLength() : FLT_MAX;
+		const bool canFight = !f.hiding && !f.panic && !InAvoidBehaviour(pEntity);
+		CItem *pItem = static_cast<CItem *>(pActor->GetCurrentItem());
+		CWeapon *pSniperRifle = CItem::sDSG1Class ? pActor->GetWeaponByClass(CItem::sDSG1Class) : 0;
+		f.sniper = pSniperRifle && !pActor->GetLinkedVehicle() && (!pItem || !pItem->IsMounted());
+		float range = 0.0f;
+		bool rifleEquipped = false;
+		bool groundGunner = false;
+		bool rifleman = false;
+		EntityId weaponId = pItem ? pItem->GetEntityId() : 0;
+
+		if (IVehicle *pVehicle = pActor->GetLinkedVehicle())
+		{
+			IVehicleSeat *pSeat = pVehicle->GetSeatForPassenger(pActor->GetEntityId());
+			weaponId = pVehicle->GetCurrentWeaponId(pActor->GetEntityId());
+			IEntity *pGun = weaponId ? gEnv->pEntitySystem->GetEntity(weaponId) : 0;
+			const char *weapon = pGun ? pGun->GetClass()->GetName() : "";
+			groundGunner = pSeat && !pSeat->IsDriver() && (pSeat->IsGunner() || pSeat->GetSeatId() == pVehicle->GetSeatId("gunner"))
+				&& !pVehicle->IsDestroyed()
+				&& pVehicle->GetMovement() && pVehicle->GetMovement()->GetMovementType() == IVehicleMovement::eVMT_Land
+				&& (strcmp(weapon, "VehicleShiTenV2") == 0 || strcmp(weapon, "VehicleUSMachinegun") == 0);
+			if (groundGunner)
+				range = g_pGameCVars->g_cxpAIFireRangeGunner;
+		}
+		else if (pItem)
+		{
+			IEntityClass *pClass = pItem->GetEntity()->GetClass();
+			rifleEquipped = f.sniper && pClass == CItem::sDSG1Class;
+			const EFireMode mode = pPipe->GetFireMode();
+			const bool pistol = pClass == CItem::sSOCOMClass;
+			const IAIObject *pKnownEnemy = sees ? pVisibleEnemy :
+				(pPipe->GetAttentionTargetType() == AITARGET_MEMORY ? pPipe->GetAttentionTarget() : 0);
+			const float knownDist = pKnownEnemy ? (pKnownEnemy->GetPos() - pAI->GetPos()).GetLength() : 0.0f;
+			if (pistol && canFight && !pItem->IsMounted()
+				&& knownDist >= (f.sniper ? kSniperSwitchBack : kPistolRange)
+				&& mode != FIREMODE_SECONDARY && mode != FIREMODE_SECONDARY_SMOKE && mode != FIREMODE_MELEE
+				&& mode != FIREMODE_MELEE_FORCED)
+			{
+				if (IItem *pPrimary = FindPrimaryGun(*pActor, pSniperRifle))
+				{
+					pActor->SelectItem(pPrimary->GetEntityId(), false);
+					if (pActor->GetCurrentItem() == pPrimary)
+					{
+						if (g_pGameCVars->g_cxpAIDebugLog)
+							CryLogAlways("[CXP_AI_COMBAT] %s: switches from SOCOM to %s at %.0f m", pEntity->GetName(), pPrimary->GetEntity()->GetClass()->GetName(), knownDist);
+						return;
+					}
+				}
+			}
+			if (!pItem->IsMounted() && pItem->GetIWeapon())
+			{
+				const float infantry = g_pGameCVars->g_cxpAIFireRangeInfantry;
+				const char *weapon = pClass->GetName();
+				rifleman = IsPrimaryGun(*g_pGame->GetIGameFramework()->GetIItemSystem(), pItem);
+				if (rifleEquipped)
+					range = g_pGameCVars->g_cxpAIFireRangeSniper;
+				else if (pistol && infantry > 0.0f)
+					range = kPistolRange;
+				else if (rifleman)
+					range = infantry * (strcmp(weapon, "Shotgun") == 0 ? 0.35f : strcmp(weapon, "SMG") == 0 ? 0.7f : 1.0f);
+			}
+		}
+		else if (f.sniper && canFight && sees && dist >= kSniperSwitchBack
+			&& dist <= g_pGameCVars->g_cxpAIFireRangeSniper && pSniperRifle->CanSelect())
+			pActor->SelectItem(pSniperRifle->GetEntityId(), false);
+
+		SetCombatRange(*pAIActor, f, range);
+		if (!canFight)
+		{
+			f.rangeHeldFire = FIREMODE_OFF;
+			f.sniperTarget = 0;
+			return;
+		}
+		if (groundGunner && range > 0.0f)
+			UpdateBlindFire(pEntity, pPipe, f, sees, now);
+
+		if (!sees || f.rangeHeldWeapon != weaponId)
+			f.rangeHeldFire = FIREMODE_OFF;
+		const bool inRange = sees && range > 0.0f && dist <= range;
+		// Radio orders queued before this update can still start an infantry approach.
+		const bool radioApproach = f.sniper && g_pGameCVars->g_cxpAIFireRangeSniper > 0.0f
+			&& (pPipe->IsUsingPipe("cxp_contact") || pPipe->IsUsingPipe("cxp_hunt"));
+		const bool watchApproach = rifleEquipped && inRange && dist >= kSniperSwitchBack
+			&& (pPipe->IsUsingPipe("_first_") || pPipe->IsUsingPipe("sn_close_combat")
+				|| pPipe->IsUsingPipe("wtg_watch") || pPipe->IsUsingPipe("wtg_watch_interested")
+				|| pPipe->IsUsingPipe("wtg_combat") || pPipe->IsUsingPipe("wtg_combat_no_shot") || pPipe->IsUsingPipe("cv_look_closer"));
+		if (radioApproach || watchApproach)
+		{
+			pPipe->SelectPipe(0, "stand_only");
+			pPipe->ResetLookAt();
+			pPipe->SetFireMode(FIREMODE_OFF);
+		}
+
+		const EFireMode mode = pPipe->GetFireMode();
+		const bool sniperPosition = rifleEquipped && range > 0.0f
+			&& (pPipe->IsUsingPipe("stand_only") || pPipe->IsUsingPipe("wtg_signal_target_found_combat"));
+		if (sniperPosition && (!sees || dist >= kSniperSwitchBack)
+			&& (mode == FIREMODE_OFF || mode == FIREMODE_AIM || mode == FIREMODE_CONTINUOUS))
+		{
+			IEntity *pTargetEntity = inRange ? pVisibleEnemy->GetEntity() : 0;
+			f.rangeHeldFire = FIREMODE_OFF;
+			UpdateSniperFire(*pSniperRifle, *pPipe, f, pTargetEntity ? pTargetEntity->GetId() : 0, now);
+			return;
+		}
+		f.sniperTarget = 0;
+		if (sees && range > 0.0f && dist > range)
+		{
+			if (mode == FIREMODE_BURST || mode == FIREMODE_CONTINUOUS || mode == FIREMODE_BURST_WHILE_MOVING
+				|| mode == FIREMODE_BURST_DRAWFIRE || mode == FIREMODE_BURST_SNIPE)
+			{
+				f.rangeHeldFire = mode;
+				f.rangeHeldWeapon = weaponId;
+				pPipe->SetFireMode(FIREMODE_AIM);
+			}
+			return;
+		}
+		if (f.rangeHeldFire != FIREMODE_OFF)
+		{
+			const EFireMode held = f.rangeHeldFire;
+			f.rangeHeldFire = FIREMODE_OFF;
+			if (sees && mode == FIREMODE_AIM)
+			{
+				pPipe->SetFireMode(held);
+				return;
+			}
+		}
+		if (!sees || range <= 0.0f || (mode != FIREMODE_OFF && mode != FIREMODE_AIM))
+			return;
+
+		EFireMode requested = FIREMODE_OFF;
+		if (groundGunner && !pPipe->IsUsingPipe("vehicle_gunner_cover_fire"))
+			requested = FIREMODE_BURST;
+		else if (rifleman && !rifleEquipped && dist >= kSnapDist)
+		{
+			// Investigation keeps approaching its refpoint even after a visual contact.
+			if (pPipe->IsUsingPipe("cv_look_closer"))
+			{
+				pPipe->SelectPipe(0, "sn_close_combat_group");
+				pPipe->ResetLookAt();
+				requested = FIREMODE_BURST;
+			}
+			else if (pPipe->GetGoalPipeId() == 0 && !pPipe->IsUsingPipe("cxp_contact")
+				&& !pPipe->IsUsingPipe("cxp_fear_hide") && !pPipe->IsUsingPipe("cxp_hunt"))
+				requested = FIREMODE_BURST;
+		}
+
+		if (requested != FIREMODE_OFF)
+		{
+			pPipe->SetFireMode(requested);
+			if (g_pGameCVars->g_cxpAIDebugLog && (now < f.combatLogAt - 2.0f || now >= f.combatLogAt))
+			{
+				f.combatLogAt = now + 2.0f;
+				CryLogAlways("[CXP_AI_COMBAT] %s: %s fire requested at %s, %.0f/%.0f m, mode %d",
+					pEntity->GetName(), groundGunner ? "gunner" : "rifle",
+					pVisibleEnemy->GetName(), dist, range, (int)requested);
+			}
+		}
+	}
+
 	// CXP_AI_9: граната игрока рядом и на виду. Штатный сигнал движка доходит далеко не до всех (2 реакции на 13 гранат),
 	// поэтому шлём тот же OnGrenadeDanger сами. Гранаты самих солдат в системе ИИ не регистрируются, их это не касается.
 	// CXP coop: все гранаты игроков, а не только рядом с хостом; граната клиента регистрируется в ИИ в CSingle::NetShootEx.
@@ -717,11 +1016,11 @@ namespace
 		CActor *pActor = static_cast<CActor *>(g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pEntity->GetId()));
 		if (!pActor || pActor->GetHealth() <= 0 || pActor->IsFallen())
 			return;
+		IAIObject *pVisibleEnemy = VisibleHostileTarget(pAI, pPipeUser);
+		// A distant hostile can be visual before its threat becomes aggressive.
+		UpdateBlindFire(pEntity, pPipeUser, f, pVisibleEnemy != 0, now);
 		IAIObject *pTargetAI = pPipeUser->GetAttentionTarget();
-		bool sees = pTargetAI && pPipeUser->GetAttentionTargetType() == AITARGET_VISUAL
-			&& pPipeUser->GetAttentionTargetThreat() == AITHREAT_AGGRESSIVE && pAI->IsHostile(pTargetAI, false);
-
-		UpdateBlindFire(pEntity, pPipeUser, f, sees, now);	// CXP_AI_9: и у пулемётчиков на станке
+		const bool sees = pVisibleEnemy && pPipeUser->GetAttentionTargetThreat() == AITHREAT_AGGRESSIVE;
 
 		CItem *pItem = static_cast<CItem *>(pActor->GetCurrentItem());
 		if (pItem && pItem->IsMounted())
@@ -764,7 +1063,9 @@ namespace
 				EFireMode mode = pPipeUser->GetFireMode();
 				bool idleMode = mode == FIREMODE_OFF || mode == FIREMODE_AIM;
 				bool burstMode = mode == FIREMODE_BURST || mode == FIREMODE_BURST_WHILE_MOVING || mode == FIREMODE_BURST_DRAWFIRE;
-				if ((idleMode || (closeFire && burstMode)) && dist < kSnapDist && !TargetCloaked(pTargetAI) && !InAvoidBehaviour(pEntity))
+				if ((idleMode || (closeFire && burstMode)) && dist < kSnapDist
+					&& (f.appliedAttackRange <= 0.0f || dist <= f.appliedAttackRange)
+					&& !TargetCloaked(pAI, pTargetAI) && !InAvoidBehaviour(pEntity))
 				{
 					f.snapTime = now;
 					if (closeFire)
@@ -786,7 +1087,7 @@ namespace
 		}
 
 		f.snapSeenTime = -1.0f;
-		if (!g_pGameCVars->g_cxpAIHunt || f.hiding || !f.hasTargetPos || f.huntTries >= kHuntMaxTries)
+		if (!g_pGameCVars->g_cxpAIHunt || f.sniper || f.hiding || !f.hasTargetPos || f.huntTries >= kHuntMaxTries)
 			return;
 		if (now < f.snapSawAt)	// загрузили сохранение: время ушло назад
 		{
@@ -827,7 +1128,19 @@ namespace
 		IPipeUser *pPipeUser = pEntity->GetAI()->CastToIPipeUser();
 
 		// видит ли цель
-		bool sees = pPipeUser && pPipeUser->GetAttentionTargetType() == AITARGET_VISUAL;
+		if (now < f.dbgSeenTime || now < f.dbgLastShot || now < f.dbgPipeTime)
+		{
+			f.dbgSees = false;
+			f.dbgFiring = false;
+			f.dbgFirstShot = false;
+			f.dbgPipe = 0;
+			f.dbgPipeTime = now;
+			f.dbgMoving = false;
+			f.dbgStance = -2;
+			f.dbgSeenTime = now;
+			f.dbgLastShot = now;
+		}
+		const bool sees = pPipeUser && VisibleHostileTarget(pEntity->GetAI(), pPipeUser);
 		if (sees && !f.dbgSees)
 		{
 			f.dbgSees = true;
@@ -972,9 +1285,9 @@ void CXPAIFear::OnBulletPassed(EntityId shooterId, const Vec3 &pos, const Vec3 &
 		return;
 
 	Vec3 d = dir.GetNormalizedSafe(Vec3(0, 1, 0));
-	float len = probableHit.IsZero() ? 0.0f : (probableHit - pos).GetLength();
-	if (len < 1.0f || len > 300.0f)
-		len = 300.0f;
+	const float len = probableHit.IsZero() ? 300.0f : min((probableHit - pos).GetLength(), 300.0f);
+	if (len < 0.1f)
+		return;
 	Vec3 mid = pos + d * (len * 0.5f);
 	float now = Now();
 
@@ -1107,6 +1420,9 @@ float CXPAIFear::GetSpread(IEntity *pShooter, IEntity *pWeapon)
 	// CXP_AI_7: ошибка прицела в градусах. Промах Crytek задан в метрах: вблизи это огромный угол,
 	// со 100 м почти ноль. Постоянный угол даёт наоборот: вблизи попадает, издали рассеивается.
 	float spread = max(0.0f, g_pGameCVars->g_cxpAIAimError) * AimScale(pWeapon);
+	if (pWeapon && pWeapon->GetClass() == CItem::sDSG1Class)
+		if (ICVar *pSpread = gEnv->pConsole->GetCVar("g_cxpAISniperSpread"))
+			spread = max(0.0f, pSpread->GetFVal());
 	if (FearEnabled() && g_pGameCVars->g_cxpAIFearSpread > 0.0f)
 	{
 		TCXPFearMap::iterator it = s_fear.find(pShooter->GetId());
@@ -1125,7 +1441,7 @@ bool CXPAIFear::ApplyCloseAim(IEntity *pShooter, Vec3 &outTarget)
 	IPipeUser *pPipeUser = pAI->CastToIPipeUser();
 	if (!pPipeUser || pPipeUser->GetAttentionTargetType() != AITARGET_VISUAL)
 		return false;
-	IAIObject *pTargetAI = pPipeUser->GetAttentionTarget();
+	IAIObject *pTargetAI = ResolveTarget(pAI, pPipeUser->GetAttentionTarget());
 	IEntity *pTarget = pTargetAI ? pTargetAI->GetEntity() : 0;
 	if (!pTarget || !pAI->IsHostile(pTargetAI, false))
 		return false;
@@ -1145,6 +1461,78 @@ bool CXPAIFear::ApplyCloseAim(IEntity *pShooter, Vec3 &outTarget)
 		return false;
 	outTarget = chest;
 	return true;
+}
+
+//------------------------------------------------------------------------
+bool CXPAIFear::GetSniperAim(IEntity *pShooter, Vec3 &outTarget, EntityId &outTargetId)
+{
+	if (!UseCampaignCombat() || !g_pGameCVars || g_pGameCVars->g_cxpAIFireRangeSniper <= 0.0f || !pShooter)
+		return false;
+	const TCXPFearMap::const_iterator state = s_fear.find(pShooter->GetId());
+	if (state == s_fear.end() || !state->second.sniper)
+		return false;
+	IAIObject *pAI = pShooter->GetAI();
+	IPipeUser *pPipe = pAI ? pAI->CastToIPipeUser() : 0;
+	if (!pPipe || pPipe->IsUsingPipe("action_shoot_at"))
+		return false;
+
+	outTarget = ZERO;
+	IAIObject *pEnemy = VisibleHostileTarget(pAI, pPipe);
+	IEntity *pEntity = pEnemy ? pEnemy->GetEntity() : 0;
+	if (!pEntity || TargetCloaked(pAI, pEnemy))
+	{
+		LogSniperHold(pShooter, "no visible hostile target");
+		return true;
+	}
+	IActor *pActor = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pEntity->GetId());
+	if (pActor && pActor->GetHealth() <= 0)
+		return true;
+	IVehicle *pVehicle = pActor ? pActor->GetLinkedVehicle() : 0;
+	if (pVehicle)
+		pEntity = pVehicle->GetEntity();
+
+	AABB bounds;
+	pEntity->GetWorldBounds(bounds);
+	Vec3 center = bounds.GetCenter();
+	if (pActor && !pVehicle)
+	{
+		if (IMovementController *pMovement = pActor->GetMovementController())
+		{
+			SMovementState movement;
+			pMovement->GetMovementState(movement);
+			const Vec3 feet = pEntity->GetWorldPos();
+			const float eyeHeight = movement.eyePosition.z - feet.z;
+			if (eyeHeight > 0.25f && eyeHeight < 2.5f)
+				center = feet + (movement.eyePosition - feet) * 0.70f;
+		}
+	}
+	const float range = (center - pAI->GetPos()).GetLength();
+	if (range < kSniperSwitchBack)
+		return false;
+	if (range <= g_pGameCVars->g_cxpAIFireRangeSniper)
+	{
+		outTarget = center;
+		outTargetId = pEntity->GetId();
+	}
+	else
+		LogSniperHold(pShooter, "target beyond attack range");
+	return true;
+}
+
+//------------------------------------------------------------------------
+void CXPAIFear::LogSniperHold(IEntity *pShooter, const char *reason)
+{
+	if (!g_pGameCVars->g_cxpAIDebugLog)
+		return;
+	const TCXPFearMap::iterator state = s_fear.find(pShooter->GetId());
+	if (state == s_fear.end())
+		return;
+	const float now = Now();
+	float &next = state->second.sniperHoldLogAt;
+	if (now < next && now >= next - 2.0f)
+		return;
+	next = now + 2.0f;
+	CryLogAlways("[CXP_AI_COMBAT] %s: DSG1 held, %s", pShooter->GetName(), reason);
 }
 
 //------------------------------------------------------------------------
@@ -1231,7 +1619,7 @@ void CXPAIFear::Update()
 
 		// обход: kFlankAfter секунд бьёт по месту, где цели уже не видно - сменить позицию левее или правее
 		// цели (половина солдат влево, половина вправо), не чаще раза в kFlankCooldown секунд; напуганные не обходят
-		if (g_pGameCVars->g_cxpAIFlank && !f.hiding && f.areaFireStart >= 0.0f && now - f.areaFireStart >= kFlankAfter
+		if (g_pGameCVars->g_cxpAIFlank && !f.sniper && !f.hiding && f.areaFireStart >= 0.0f && now - f.areaFireStart >= kFlankAfter
 			&& (now < f.flankTime || now - f.flankTime >= kFlankCooldown))
 		{
 			f.flankTime = now;
@@ -1268,7 +1656,8 @@ void CXPAIFear::Update()
 	bool log = g_pGameCVars->g_cxpAIDebugLog != 0;
 	bool react = g_pGameCVars->g_cxpAISnapFire != 0 || g_pGameCVars->g_cxpAIHunt != 0 || g_pGameCVars->g_cxpAIRadio != 0
 		|| g_pGameCVars->g_cxpAICoverFireMax > 0.0f || g_pGameCVars->g_cxpAIGrenadeDodge != 0;	// CXP_AI_7..9
-	if ((!draw && !log && !react) || !gEnv->pAISystem)
+	const bool campaignCombat = UseCampaignCombat();
+	if ((!draw && !log && !react && !campaignCombat) || !gEnv->pAISystem)
 		return;
 	// CXP coop: солдаты рядом с ЛЮБЫМ живым игроком, враждебность - к ближайшему из них (в соло это один игрок)
 	static std::vector<SCXPPlayer> s_players;
@@ -1291,6 +1680,8 @@ void CXPAIFear::Update()
 		IEntity *pEntity = ai->GetObject()->GetEntity();
 		if (!IsLivingSoldier(pEntity))
 			continue;
+		if (campaignCombat)
+			UpdateCampaignCombat(pEntity, s_fear[pEntity->GetId()], now);
 		const SCXPPlayer *pNearest = NearestPlayer(s_players, pEntity->GetWorldPos(), soldierRange);
 		if (!pNearest)
 			continue;
@@ -1337,7 +1728,7 @@ void CXPAIFear::OnShotFired(EntityId shooterId)
 	// CXP coop: журнал - по солдатам рядом с любым живым игроком
 	static std::vector<SCXPPlayer> s_shotPlayers;
 	CollectPlayers(s_shotPlayers);
-	if (!NearestPlayer(s_shotPlayers, pShooter->GetWorldPos(), kDebugDrawDist))
+	if (!NearestPlayer(s_shotPlayers, pShooter->GetWorldPos(), kDebugLogDist))
 		return;
 	SCXPFear &f = s_fear[shooterId];
 	float now = Now();
@@ -1346,7 +1737,7 @@ void CXPAIFear::OnShotFired(EntityId shooterId)
 		f.dbgFiring = true;
 		f.dbgFireStart = now;
 		f.dbgShots = 0;
-		if (f.dbgSees && !f.dbgFirstShot)
+		if (f.dbgSees && !f.dbgFirstShot && now >= f.dbgSeenTime)
 		{
 			f.dbgFirstShot = true;
 			CryLogAlways("[CXP_AI_T] %.1f %s: opened fire %.1f s after seeing the target", now, pShooter->GetName(), now - f.dbgSeenTime);

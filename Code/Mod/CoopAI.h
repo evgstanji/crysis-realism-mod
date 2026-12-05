@@ -57,7 +57,7 @@ namespace CoopAI
 
 	// an AI soldier fired on the server: shown on the clients
 	void OnAIShot(EntityId shooterId, IEntity* pWeapon, bool mounted, const Vec3& pos, const Vec3& dir);
-	void OnShotMirror(EntityId shooterId, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName);
+	void OnShotMirror(EntityId shooterId, const char* shooterName, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName);
 
 	// map/radar markers: every change of the host's radar is repeated on the
 	// clients (op: see ERadarOp in CoopAI.cpp); cutscenes follow the host's
@@ -75,6 +75,8 @@ namespace CoopAI
 	// name; a respawn takes a dead one's name): alive 1 the server's is a living
 	// actor, 0 a dead one, -1 not known
 	IEntity* MirrorEntity(EntityId id, const char* name, int alive);
+	IActor* MirrorAIActor(EntityId id, const char* name);
+	bool IsDefenseSoldier(const IEntity& entity);
 	// the radar's stealth meter of this machine's player in a coop game, as
 	// in single player: how much the enemies see (bar) and the vehicles'
 	// part (exposure), 0..100; false outside a coop game
@@ -118,7 +120,7 @@ namespace CoopAI
 	// client: the server's last word on this entity was "hidden"
 	bool ServerSaysHidden(EntityId id);
 	// client: the server's state of a vehicle (see UpdateVehicleMirror)
-	void OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& rot, const Vec3& vel, const Vec3& w);
+	void OnVehicleState(uint32 id, uint16 generation, uint16 seq, const Vec3& pos, const Quat& rot, const Vec3& vel, const Vec3& w, bool baseline = false);
 	// the turn of a vehicle's gun from the machine of the one at it (on the
 	// server: fromId is that player, from his channel; on a client both 0)
 	void OnTurretState(uint32 id, int part1, const Quat& rot1, int part2, const Quat& rot2, EntityId fromId, int fromChannel);

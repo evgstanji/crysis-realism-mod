@@ -60,6 +60,7 @@ History:
 
 #include "Tweaks/HUDTweakMenu.h"
 
+#include "CXPVisor.h"
 #include "HUDVehicleInterface.h"
 #include "HUDPowerStruggle.h"
 #include "HUDScopes.h"
@@ -3044,6 +3045,11 @@ void CHUD::OnPostUpdate(float frameTime)
 	{
 		UpdateRatio();
 	}
+
+	// CXP_VIS 04: the helmet visor, under every layer of the HUD
+	CXPVisor_Update(m_pUIDraw, m_bNightVisionActive,
+		m_bInMenu || m_bCutscenePlaying || m_cineHideHUD ||
+		(m_pHUDScopes && (m_pHUDScopes->IsBinocularsShown() || m_pHUDScopes->GetCurrentScope() != CHUDScopes::ESCOPE_NONE)));
 
 	if (gEnv->bMultiplayer)
 	{

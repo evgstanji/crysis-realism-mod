@@ -296,7 +296,15 @@ namespace
 	const char* const LEGACY_PROGRESS = "%USER%/SaveGames/coop_progress.txt";
 	const char* const LEGACY_PROGRESS_PREV = "%USER%/SaveGames/coop_progress_prev.txt";
 	const char* const SAVE_EXT = ".CRYSISJMSF";
-	const char* const LEVELS[] = { "island", "village", "rescue", "harbor", "tank", "mine", "core", "ice", "sphere", "ascension", "fleet" };
+	const char* const LEVELS[] = { "island", "village", "rescue", "harbor", "tank", "mine", "core", "ice", "sphere", "ascension", "fleet", "defense", "defense_school" };
+	const char* const DEFENSE_CHECKPOINT = "defense_budget_";
+	const char* const OUTPOST_CHECKPOINT = "defense_outpost_wave_";
+	const char* const OLD_DEFENSE_CHECKPOINT = "defense_wave_";
+
+	bool IsDefense(const string& level)
+	{
+		return level == "defense" || level == "defense_school";
+	}
 
 	struct SProgress
 	{
@@ -797,12 +805,26 @@ namespace
 				pEntity->SetFlags(pEntity->GetFlags() & ~ENTITY_FLAG_NO_SAVE);
 	}
 
+	int DefenseStat(const char* key)
+	{
+		CGameRules* pRules = g_pGame->GetGameRules();
+		IScriptTable* pScript = pRules ? pRules->GetEntity()->GetScriptTable() : 0;
+		int value = 0;
+		if (pScript)
+			pScript->GetValue(key, value);
+		return value;
+	}
+
+	int DefenseClearedWaves() { return DefenseStat("coopDefenseClearedWaves"); }
+
 	// why a checkpoint cannot be saved right now (0: it can)
 	const char* CannotSave()
 	{
 		IGameFramework* pFramework = g_pGame->GetIGameFramework();
 		if (!pFramework->IsGameStarted() || !CoopAI::IsCoopSession())
 			return "no coop game";
+		if (DefenseClearedWaves() < 0)
+			return "wave in progress";
 		if (IViewSystem* pView = pFramework->GetIViewSystem())
 			if (pView->IsPlayingCutScene())
 				return "cutscene";
@@ -966,6 +988,7 @@ namespace
 	float s_loadWait = 0.0f;
 	bool s_loadInPlace = false;     // into the level that runs, no level load (a checkpoint of this level)
 	bool s_loadKeepClients = false; // and the friends stay connected
+	bool s_loadAfterWipe = false;
 	bool s_loadPrevious = false;    // the campaign's previous checkpoint (progress_prev.txt) is the one loading
 	ICVar* s_pLoadInPlace = 0;
 	ICVar* s_pLoadKeep = 0;
@@ -1096,6 +1119,7 @@ namespace
 	struct SKeep
 	{
 		bool on;
+		std::map<EntityId, uint16> remotePlayers; // id -> channelId до загрузки
 		std::vector<EntityId> flagged;              // made unremovable for the load
 		std::map<EntityId, IEntity*> before;        // every entity before it
 		std::map<EntityId, bool> alive;             // the AI's actors: alive before it
@@ -1116,6 +1140,7 @@ namespace
 	}
 
 	bool ReadSavedIds(const string& save, std::vector<EntityId>& ids);
+	bool ProtectedSlotTaken(const string& save, string& names);
 
 	// before the load: false = the old way (the friends are disconnected)
 	bool KeepBegin()
@@ -1171,6 +1196,13 @@ namespace
 			s_savedIds[s_load.save].insert(ids.begin(), ids.end());
 			CryLogAlways("[CoopSave] %s was not saved or loaded in this game: its own list of %d entities taken, the friends stay", s_load.save.c_str(), (int)ids.size());
 		}
+		string slotNames;
+		if (ProtectedSlotTaken(s_load.save, slotNames))
+		{
+			CryLogAlways("[CoopSave] %s clashes with a player's entity slot (%s): cannot keep clients through this load",
+				s_load.save.c_str(), slotNames.c_str());
+			return false;
+		}
 		if (!PatchKick(true))
 		{
 			CryLogAlways("[CoopSave] this CryAction.dll is not the one known: the load disconnects the friends (they join again)");
@@ -1185,6 +1217,7 @@ namespace
 			}
 		// a vehicle's seats are the save's after the load
 		for (size_t i = 0; i < players.size(); ++i)
+			
 			if (IVehicle* pVehicle = players[i]->GetLinkedVehicle())
 				if (IVehicleSeat* pSeat = pVehicle->GetSeatForPassenger(players[i]->GetEntityId()))
 					pSeat->Exit(false, true);
@@ -1212,6 +1245,7 @@ namespace
 		{
 			IActor* pPlayer = players[i];
 			s_keep.channels.push_back(static_cast<CActor*>(pPlayer)->GetChannelId());
+			s_keep.remotePlayers[pPlayer->GetEntityId()] = static_cast<CActor*>(pPlayer)->GetChannelId(); // <--- ДОБАВИТЬ СЮДА
 			KeepUnremovable(pPlayer->GetEntity());
 			if (IInventory* pInv = pPlayer->GetInventory())
 				for (int k = 0; k < pInv->GetCount(); ++k)
@@ -1222,7 +1256,6 @@ namespace
 							KeepUnremovable(pItem->GetChild(c));
 					}
 		}
-		CryLogAlways("[CoopSave] %d friend(s) stay in the game through the load (%d entities kept)", (int)players.size(), (int)s_keep.flagged.size());
 		return true;
 	}
 
@@ -1241,6 +1274,20 @@ namespace
 				++gone;
 		if (gone)
 			CryLogAlways("[CoopSave] %d kept entities are gone after the load", gone);
+
+		IGameFramework* pFw = g_pGame->GetIGameFramework();
+		for (std::map<EntityId, uint16>::const_iterator it = s_keep.remotePlayers.begin(); it != s_keep.remotePlayers.end(); ++it)
+		{
+			IActor* pActor = pFw->GetIActorSystem()->GetActor(it->first);
+			if (!pActor)
+				CryLogAlways("[CoopSave] remote player %u (ch %u) LOST during LoadGame!", it->first, (unsigned)it->second);
+			else if (pActor->GetChannelId() != it->second)
+			{
+				CryLogAlways("[CoopSave] remote player %s (%u) channelId %u -> restored to %u",
+					pActor->GetEntity()->GetName(), it->first, (unsigned)pActor->GetChannelId(), (unsigned)it->second);
+				pActor->SetChannelId(it->second);
+			}
+		}
 	}
 
 	// ---- the entity ids of a save. CryAction spawns a save's dynamic things
@@ -1376,12 +1423,17 @@ namespace
 		std::set<EntityId> protect;
 		ProtectedIds(protect);
 		IEntitySystem* pES = gEnv->pEntitySystem;
+		const EntityId local = g_pGame->GetIGameFramework()->GetClientActorId();
+		CGameRules* pRules = g_pGame->GetGameRules();
+		const EntityId rules = pRules ? pRules->GetEntityId() : 0;
 		bool taken = false;
 		for (size_t i = 0; i < ids.size(); ++i)
 		{
-			if (pES->GetEntity(ids[i]))
+			IEntity* pOther = pES->GetEntity(ids[i]);
+			if (pOther && (ids[i] == local || ids[i] == rules))
 				continue;
-			IEntity* pOther = SlotHolder(pES, ids[i]);
+			if (!pOther)
+				pOther = SlotHolder(pES, ids[i]);
 			if (pOther && protect.count(pOther->GetId()))
 			{
 				taken = true;
@@ -1798,7 +1850,7 @@ namespace
 				keptItemsSaved += saved.count(id) ? 1 : 0;
 				keptItemsUnowned += gEnv->pEntitySystem->GetEntity(pItem->GetOwnerId()) ? 0 : 1;
 			}
-			if (pEntity && !saved.count(id) && !remote.count(id) && (!pLocal || id != pLocal->GetEntityId())
+			if (pEntity && !saved.count(id) && !remote.count(id) && !s_keep.remotePlayers.count(id) && (!pLocal || id != pLocal->GetEntityId())
 				&& !pFramework->GetIGameRulesSystem()->HaveGameRules(pEntity->GetClass()->GetName()))
 			{
 				gEnv->pEntitySystem->RemoveEntity(id);
@@ -2013,11 +2065,26 @@ namespace
 	SEntry s_contEntry;
 	std::vector<SEntry> s_contList;
 
-	void HostCheckpoint(const SProgress& progress)
+	bool IsOldDefenseCheckpoint(const SProgress& progress)
+	{
+		const char* name = progress.checkpoint.c_str();
+		return progress.level == "defense" && (strncmp(name, OLD_DEFENSE_CHECKPOINT, strlen(OLD_DEFENSE_CHECKPOINT)) == 0
+			|| strncmp(name, OUTPOST_CHECKPOINT, strlen(OUTPOST_CHECKPOINT)) == 0);
+	}
+
+	bool CanLoadInPlace(const SProgress& progress)
+	{
+		return s_pLoadInPlace && s_pLoadInPlace->GetIVal() && gEnv->bServer && CoopAI::IsCoopSession()
+			&& g_pGame->GetIGameFramework()->IsGameStarted() && !s_readyLevel.empty()
+			&& !stricmp(s_readyLevel.c_str(), progress.level.c_str());
+	}
+
+	void HostCheckpoint(const SProgress& progress, bool afterWipe = false)
 	{
 		CryLogAlways("[CoopSave] continuing campaign \"%s\": %s, checkpoint %s (saved %s)", progress.name.c_str(), progress.level.c_str(),
 			progress.checkpoint.c_str(), progress.time.c_str());
 		s_load = progress;
+		s_loadAfterWipe = afterWipe;
 		s_loadState = eLS_WaitMap;
 		s_loadWait = 0.0f;
 		s_campaign = progress.campaign;
@@ -2026,9 +2093,7 @@ namespace
 		// a checkpoint of the level that runs here: loaded into it, as single
 		// player's quick load does (no level load; the friends are told and
 		// join again, the load disconnects everybody but the host)
-		IGameFramework* pFramework = g_pGame->GetIGameFramework();
-		s_loadInPlace = s_pLoadInPlace && s_pLoadInPlace->GetIVal() && gEnv->bServer && CoopAI::IsCoopSession() && pFramework->IsGameStarted()
-			&& !s_readyLevel.empty() && !stricmp(s_readyLevel.c_str(), progress.level.c_str());
+		s_loadInPlace = !IsOldDefenseCheckpoint(progress) && CanLoadInPlace(progress);
 		if (s_loadInPlace)
 		{
 			CryLogAlways("[CoopSave] %s runs already: the checkpoint is loaded into it (no level load)", progress.level.c_str());
@@ -2320,10 +2385,34 @@ namespace
 		}
 	}
 
+	void RestoreDownedAtCheckpoint()
+	{
+		s_loadState = eLS_None;
+		s_loadAfterWipe = false;
+		if (CGameRules* pRules = g_pGame->GetGameRules())
+			if (IScriptTable* pScript = pRules->GetEntity()->GetScriptTable())
+				Script::CallMethod(pScript, "CoopRestoreDownedAtCheckpoint");
+	}
+
 	void LoadNow()
 	{
 		IGameFramework* pFramework = g_pGame->GetIGameFramework();
 		s_loadState = eLS_Loading;
+		bool keep = false;
+		const bool mp = gEnv->bMultiplayer;
+		if (s_loadAfterWipe)
+		{
+			std::set<EntityId> remote;
+			RemotePlayerIds(remote);
+			gEnv->bMultiplayer = false;
+			if (!remote.empty() && !(keep = EntitySystemKnown() && KeepBegin()))
+			{
+				gEnv->bMultiplayer = mp;
+				CryLogAlways("[CoopSave] checkpoint cannot keep the team connected: reviving at the checkpoint positions");
+				RestoreDownedAtCheckpoint();
+				return;
+			}
+		}
 		CryLogAlways("[CoopSave] loading %s (%s, checkpoint %s)", s_load.save.c_str(), s_load.level.c_str(), s_load.checkpoint.c_str());
 		pFramework->AllowLoad(true);
 		bool ok;
@@ -2331,7 +2420,6 @@ namespace
 		bool checked = false;
 		{
 			SQuietAILog quiet;
-			const bool mp = gEnv->bMultiplayer;
 			gEnv->bMultiplayer = false;
 			NetLoadBegin();
 			ICVar* pLoadIds = gEnv->pConsole->GetCVar("coop_load_ids");
@@ -2350,7 +2438,11 @@ namespace
 			// the load's end its list of the living is made anew; the review,
 			// 2026-10-16)
 			CoopAI::GuardPhysicsEvents(30.0f);
-			const bool keep = s_loadKeepClients && KeepBegin();
+			if (!s_loadAfterWipe)
+				keep = s_loadKeepClients && KeepBegin();
+			if (keep)
+				CryLogAlways("[CoopSave] %d friend(s) stay in the game through the load (%d entities kept)",
+					(int)s_keep.channels.size(), (int)s_keep.flagged.size());
 			FreeAbsentSeats("before the load");
 			// (the things in the players' hands: let go of before the load
 			// puts everything back)
@@ -2391,10 +2483,17 @@ namespace
 		s_pending = false;
 		if (!ok)
 		{
+			if (s_loadAfterWipe)
+			{
+				s_keep = SKeep();
+				RestoreDownedAtCheckpoint();
+				return;
+			}
 			TellHost("The saved game could not be loaded: the level starts from the beginning");
 			s_levelStartSaved = false;
 			return;
 		}
+		s_loadAfterWipe = false;
 		if (!limitRestored)
 			TellHost("Friends may not be able to join this game: if they cannot, host it again with coop_continue");
 		// saved with other players in the campaign: an AI that saw one of them
@@ -2556,6 +2655,20 @@ namespace
 		s_colliderCheckUntil = gEnv->pTimer->GetAsyncCurTime() + 10.0f;
 		s_colliderTries = 0;
 		ResyncCollider();
+		if (IsDefense(s_load.level))
+		{
+			const bool oldLayout = IsOldDefenseCheckpoint(s_load);
+			const char* name = s_load.checkpoint.c_str();
+			int waves = 0, points = 0;
+			if (oldLayout)
+				waves = atoi(name + strlen(strncmp(name, OLD_DEFENSE_CHECKPOINT, strlen(OLD_DEFENSE_CHECKPOINT)) == 0
+					? OLD_DEFENSE_CHECKPOINT : OUTPOST_CHECKPOINT));
+			else if (strncmp(name, DEFENSE_CHECKPOINT, strlen(DEFENSE_CHECKPOINT)) == 0)
+				sscanf(name + strlen(DEFENSE_CHECKPOINT), "%d_%d", &waves, &points);
+			CGameRules* pRules = g_pGame->GetGameRules();
+			if (IScriptTable* pScript = pRules ? pRules->GetEntity()->GetScriptTable() : 0)
+				Script::CallMethod(pScript, "CoopDefenseRestore", waves, oldLayout, points);
+		}
 		// where the team goes back to when everybody is down
 		CoopRevive::OnCheckpoint("loaded");
 	}
@@ -2566,6 +2679,7 @@ namespace
 		ImportLegacy();
 		StartCampaign(name);
 		s_loadState = eLS_None;
+		s_loadAfterWipe = false;
 		s_contState = eCS_None;
 		s_menuStatus.clear();
 		gEnv->pConsole->ExecuteString("exec coop_settings.cfg");
@@ -2584,7 +2698,7 @@ namespace
 		{
 			const char* arg = pArgs->GetArg(1);
 			const int number = atoi(arg);
-			for (int i = 0; i < 11; ++i)
+			for (int i = 0; i < CoopSave::LevelCount(); ++i)
 				if (number == i + 1 || !stricmp(arg, LEVELS[i]))
 				{
 					level = LEVELS[i];
@@ -2726,12 +2840,16 @@ void CoopSave::Init()
 	gEnv->pConsole->AddCommand("coop_campaigns", CmdCampaigns, 0, CoopText::ForConsole("Crysis Coop: the co-op campaigns on this PC and in the cloud"));
 	gEnv->pConsole->AddCommand("coop_campaign_delete", CmdDelete, 0, CoopText::ForConsole("Crysis Coop: delete a co-op campaign: coop_campaign_delete <number or name>"));
 	gEnv->pConsole->AddCommand("coop_save", CmdSave, 0, CoopText::ForConsole("Crysis Coop: the host saves the co-op progress now"));
+	gEnv->pConsole->RegisterInt("coop_defense_test", 0, 0,
+		"Defense: start with a single wave containing all infantry and vehicles");
 	gEnv->pConsole->AddCommand("coop_resend_savedone", CmdResendSaveDone, 0,
 		"Crysis Coop: coop_resend_savedone <checkpoint> sends that checkpoint's SaveDone on in the level again (repairs a campaign saved before 2026-11-04)");
 }
 
 void CoopSave::OnLoadingStart(const char* levelName)
 {
+	if (IsDefense(s_readyLevel))
+		g_pGame->GetIGameFramework()->AllowSave(true);
 	// (a level load: the entities and their ids are of another world now; a
 	// save's list of them, and which save the world was, do not hold any
 	// more, the review)
@@ -2749,6 +2867,7 @@ void CoopSave::OnLoadingStart(const char* levelName)
 	{
 		CryLogAlways("[CoopSave] %s is not the saved level %s: continue cancelled", levelName, s_load.level.c_str());
 		s_loadState = eLS_None;
+		s_loadAfterWipe = false;
 	}
 	else if (s_loadState == eLS_WaitMap)
 		s_loadState = eLS_WaitLevel;
@@ -2758,6 +2877,8 @@ void CoopSave::OnLevelReady(const char* levelName)
 {
 	PatchDialogHealth();
 	s_readyLevel = ShortLevelName(levelName);
+	if (IsDefense(s_readyLevel))
+		g_pGame->GetIGameFramework()->AllowSave(false);
 	s_levelStartSaved = s_loadState == eLS_WaitLevel;
 }
 
@@ -2786,7 +2907,7 @@ void CoopSave::OnEngineLoad(ILoadGame* pLoadGame)
 
 void CoopSave::RequestCheckpoint(const char* name)
 {
-	if (!gEnv->bServer || s_readyLevel.empty() || s_loadState != eLS_None)
+	if (!gEnv->bServer || s_readyLevel.empty() || IsDefense(s_readyLevel) || s_loadState != eLS_None)
 		return;
 	s_pending = true;
 	s_pendingName = name && name[0] ? name : "checkpoint";
@@ -2796,7 +2917,8 @@ void CoopSave::RequestCheckpoint(const char* name)
 	CryLogAlways("[CoopSave] checkpoint %s reached", s_pendingName.c_str());
 	// the place the team goes back to when everybody is down; at a story
 	// checkpoint the downed come back (the rules decide, see CoopOnCheckpoint)
-	CoopRevive::OnCheckpoint(s_pendingName.c_str());
+	if (DefenseClearedWaves() >= 0)
+		CoopRevive::OnCheckpoint(s_pendingName.c_str());
 }
 
 void CoopSave::FreeSavedIdSlot(SEntitySpawnParams& params)
@@ -3103,12 +3225,15 @@ void CoopSave::Update(float frameTime)
 		else if (s_loadWait > LOAD_TIMEOUT)
 		{
 			CryLogAlways("[CoopSave] the level did not get ready: the saved game is not loaded");
-			s_loadState = eLS_None;
+			if (s_loadAfterWipe)
+				RestoreDownedAtCheckpoint();
+			else
+				s_loadState = eLS_None;
 		}
 		return;
 	}
 
-	if (!s_pCheckpoints || !s_pCheckpoints->GetIVal())
+	if (IsDefense(s_readyLevel) || !s_pCheckpoints || !s_pCheckpoints->GetIVal())
 		return;
 	if (!s_levelStartSaved && pFramework->IsGameStarted())
 	{
@@ -3149,6 +3274,8 @@ void CoopSave::Update(float frameTime)
 	}
 	s_quietUntil = -1.0f;
 	s_pending = false;
+	if (IsDefense(s_readyLevel))
+		s_pendingName.Format("%s%d_%d", DEFENSE_CHECKPOINT, DefenseClearedWaves(), DefenseStat("coopDefenseBudget"));
 	SaveCheckpoint(s_pendingName);
 	UnquietRemotePlayers();
 }
@@ -3209,7 +3336,7 @@ const char* CoopSave::LevelName(int index)
 const char* CoopSave::LevelTitle(const char* level)
 {
 	static const char* titles[] = { "Contact", "Recovery", "Relic", "Assault", "Onslaught", "Awakening", "Core",
-		"Paradise Lost", "Exodus", "Ascension", "Reckoning" };
+		"Paradise Lost", "Exodus", "Ascension", "Reckoning", "Defense - Onslaught", "Defense - Recovery" };
 	for (int i = 0; i < LevelCount(); ++i)
 		if (level && !stricmp(level, LEVELS[i]))
 			return titles[i];
@@ -3239,6 +3366,11 @@ void CoopSave::SaveNow()
 		Status("Only the host of a co-op game can save");
 		return;
 	}
+	if (IsDefense(s_readyLevel))
+	{
+		Status("Saving is disabled in Defense mode");
+		return;
+	}
 	RequestCheckpoint("manual");
 	if (const char* why = CannotSave())
 	{
@@ -3260,10 +3392,53 @@ void CoopSave::LoadCheckpoint(bool previous)
 	StartListing(false, false, s_campaign, previous);
 }
 
+bool CoopSave::LoadCheckpointAfterWipe()
+{
+	SProgress p;
+	if (!gEnv->bServer || IsDefense(s_readyLevel) || s_loadState != eLS_None || s_campaign.empty()
+		|| !ReadProgress(CampaignFile(s_campaign, "progress.txt"), p) || p.save.empty() || !CanLoadInPlace(p)
+		|| GetFileAttributesA(EngineSavePath(p.save).c_str()) == INVALID_FILE_ATTRIBUTES)
+		return false;
+	p.campaign = s_campaign;
+	s_loadPrevious = false;
+	HostCheckpoint(p, true);
+	return true;
+}
+
 bool CoopSave::HasCheckpoint()
 {
 	SProgress p;
 	return gEnv->bServer && !s_campaign.empty() && ReadProgress(CampaignFile(s_campaign, "progress.txt"), p) && !p.save.empty();
+}
+
+EntityId CoopSave::RemotePlayerSpawnId()
+{
+	if (!EntitySystemKnown())
+		return 0;
+
+	std::set<unsigned> saveSlots;
+	const char* const progressFiles[] = { "progress.txt", "progress_prev.txt" };
+	for (size_t i = 0; i < sizeof(progressFiles) / sizeof(progressFiles[0]) && !s_campaign.empty(); ++i)
+	{
+		SProgress progress;
+		std::vector<EntityId> ids;
+		if (ReadProgress(CampaignFile(s_campaign, progressFiles[i]), progress) && !progress.save.empty()
+			&& !stricmp(s_readyLevel.c_str(), progress.level.c_str()) && ReadSavedIds(progress.save, ids))
+			for (size_t j = 0; j < ids.size(); ++j)
+				saveSlots.insert(ids[j] & 0xFFFF);
+	}
+
+	// The normal dynamic allocator starts at the other end of the range.
+	IEntitySystem* pES = gEnv->pEntitySystem;
+	for (unsigned slot = 0x8001; slot <= 0x8100; ++slot)
+	{
+		if (saveSlots.count(slot) || pES->IsIDUsed(slot))
+			continue;
+		const unsigned short salt = *(const unsigned short*)((const char*)pES + SALT_BUFFER_OFFSET + slot * 4);
+		if (salt < 0x7FFF)
+			return ((EntityId)(salt + 1) << 16) | slot;
+	}
+	return 0;
 }
 
 namespace

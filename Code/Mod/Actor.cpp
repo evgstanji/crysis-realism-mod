@@ -2255,7 +2255,8 @@ bool CActor::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile,
 			return true;
 		}
 
-		const bool follow = ser.IsReading() && !gEnv->bServer && !IsClient() && type == PE_LIVING;
+		const bool follow = ser.IsReading() && !gEnv->bServer && !IsClient()
+			&& (type == PE_LIVING || profile == eAP_Ragdoll);
 		const Vec3 physBefore = trace || follow ? CoopPhysPos(pEPP->GetPhysicalEntity()) : Vec3(ZERO);
 		pEPP->SerializeTyped( ser, type, pflags );
 		if (follow)

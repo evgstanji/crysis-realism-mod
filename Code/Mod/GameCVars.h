@@ -99,6 +99,7 @@ struct SCVars
 	int   g_cxpFragLog;
 	// CXP: 1 = журнал урона технике - на каждое попадание и взрыв какой узел машины сколько получил
 	int   g_cxpVehicleDamageLog;
+	int   g_cxpCombatDebug;
 	// CXP coop: difficulty of a co-op campaign (1..4, 4 = Delta, Config/diff_bauer.cfg)
 	// CXP coop: variables also used by the solo configuration.
 	float cl_cxpWeaponMass;				// W03: the weapon lags behind the body when it starts and stops; 0 = off, 0.3 = normal
@@ -159,6 +160,9 @@ struct SCVars
 	int   g_cxpAIDebugLog;
 	int   g_cxpAIFlank;						// 1 = обход: 5 с бил по месту, где цели не видно, - перебежка левее или правее цели					// 1 = журнал поведения солдат ближе 80 м: цель, огонь, решения, бег, поза ([CXP_AI_T])				// 1 = свои рядом (солдаты, нанокостюмы, живая техника) смягчают косвенный страх
 	float g_cxpAIAimError;					// CXP_AI_7: ошибка прицела ИИ в градусах (полная ширина); 0 = только промах Crytek в метрах
+	float g_cxpAIFireRangeInfantry;
+	float g_cxpAIFireRangeSniper;
+	float g_cxpAIFireRangeGunner;
 	float g_cxpAICloseAim;					// CXP_AI_7: ближе этого (м) ИИ целит прямо в корпус видимой цели; 0 = выключено
 	int   g_cxpAISnapFire;					// CXP_AI_7: 1 = солдат, видящий врага ближе 25 м, сразу открывает огонь
 	int   g_cxpAIHunt;						// CXP_AI_7: 1 = солдат, потерявший цель и стоящий на месте, идёт её искать

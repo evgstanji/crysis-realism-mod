@@ -231,10 +231,7 @@ int CScriptBind_HUD::CoopReviveState(IFunctionHandler *pH, int op, ScriptHandle 
 // checkpoint is loaded, as in single player; false: there is none
 int CScriptBind_HUD::CoopLoadCheckpoint(IFunctionHandler *pH)
 {
-	if (!CoopSave::HasCheckpoint())
-		return pH->EndFunction(false);
-	CoopSave::LoadCheckpoint(false);
-	return pH->EndFunction(true);
+	return pH->EndFunction(CoopSave::LoadCheckpointAfterWipe());
 }
 
 int CScriptBind_HUD::CoopIsPlayingCutscene(IFunctionHandler *pH)

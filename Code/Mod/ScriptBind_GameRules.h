@@ -124,6 +124,9 @@ public:
 
 	int TextMessage(IFunctionHandler *pH, int type, const char *msg);
 	int SendTextMessage(IFunctionHandler *pH, int type, const char *msg);
+	int CoopWakeDefenseUnit(IFunctionHandler *pH, ScriptHandle entityId, float sightRange);
+	int CoopParkDefenseVehicle(IFunctionHandler *pH, ScriptHandle entityId);
+	int CoopDriveDefenseVehicle(IFunctionHandler *pH, ScriptHandle entityId, Vec3 destination, float speed);
 	int SendChatMessage(IFunctionHandler *pH, int type, ScriptHandle sourceId, ScriptHandle targetId, const char *msg);
 	int ForbiddenAreaWarning(IFunctionHandler *pH, bool active, int timer, ScriptHandle targetId);
 

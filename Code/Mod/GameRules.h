@@ -307,7 +307,7 @@ public:
 	void CoopSendObjectives(int channelId);
 	void CoopSendFlow(const char* type, uint32 key, uint32 node, uint32 port, uint32 entity, const char* values, int channelId);
 	void CoopSendVoice(const char* name, const Vec3& pos, uint32 flags);
-	void CoopSendShot(EntityId shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId = 0, const char* mountedName = 0);
+	void CoopSendShot(const IEntity& shooter, const char* weapon, const Vec3& pos, const Vec3& dir, EntityId mountedId = 0, const char* mountedName = 0);
 	void CoopSendSync(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f, int channelId);
 	void CoopSendSyncToServer(int kind, int op, EntityId entity, const char* name, const char* text, int type, float f);
 	struct CoopVehicleParams;
@@ -321,7 +321,7 @@ public:
 	// (to the games in the game only: channel 0 all of them; the number reached)
 	int CoopSendProp(const CoopPropParams& params, int channelId);
 	int CoopSendPropState(const CoopPropParams& params, int channelId);
-	void CoopSendAIMove(EntityId id, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action);
+	void CoopSendAIMove(const IEntity& actor, uint8 stance, const Vec3& move, const Vec3& look, bool sprint, bool aiming, const char* action);
 	virtual void SetObjectiveEntity(int teamId, const char *objective, EntityId entityId);
 	virtual void RemoveObjective(int teamId, const char *objective);
 	virtual void ResetObjectives();
@@ -864,6 +864,7 @@ public:
 	{
 		CoopShotParams(): shooter(0), mountedId(0) { pos.zero(); dir.zero(); }
 		uint32 shooter;
+		string shooterName;
 		string weapon;
 		Vec3 pos;
 		Vec3 dir;
@@ -874,6 +875,7 @@ public:
 		void SerializeWith(TSerialize ser)
 		{
 			ser.Value("s", shooter);
+			ser.Value("sn", shooterName);
 			ser.Value("w", weapon);
 			ser.Value("p", pos);
 			ser.Value("d", dir);
@@ -901,7 +903,8 @@ public:
 	struct CoopAIMoveParams
 	{
 		CoopAIMoveParams(): id(0), stance(0), sprint(false), aiming(false) { move.zero(); look.Set(0,1,0); }
-		EntityId id;
+		uint32 id;
+		string name;
 		uint8 stance;
 		Vec3 move;
 		Vec3 look;
@@ -910,7 +913,9 @@ public:
 		string action;
 		void SerializeWith(TSerialize ser)
 		{
-			ser.Value("id", id, 'eid');
+			// A local copy of the soldier can exist under a different ID.
+			ser.Value("id", id);
+			ser.Value("name", name);
 			ser.Value("stance", stance, 'stnc');
 			ser.Value("move", move, 'pMov');
 			ser.Value("look", look, 'dir0');
@@ -924,8 +929,9 @@ public:
 	// the clients whose copy the engine does not move, see CoopAI)
 	struct CoopVehicleParams
 	{
-		CoopVehicleParams(): id(0), seq(0) { pos.zero(); rot.SetIdentity(); vel.zero(); w.zero(); }
+		CoopVehicleParams(): id(0), generation(0), seq(0) { pos.zero(); rot.SetIdentity(); vel.zero(); w.zero(); }
 		uint32 id;
+		uint16 generation; // checkpoint reloads can keep the same connection
 		uint16 seq;      // newer states only (they may come out of order)
 		Vec3 pos;
 		Quat rot;
@@ -933,9 +939,9 @@ public:
 		Vec3 w;
 		void SerializeWith(TSerialize ser)
 		{
-			// the level's own entity id, the same on every machine (not
-			// 'eid': the vehicle may not be bound on the client)
+			// Server ID, matched to the local vehicle by the named baseline.
 			ser.Value("id", id);
+			ser.Value("generation", generation);
 			ser.Value("seq", seq);
 			ser.Value("pos", pos);
 			ser.Value("rot", rot);
@@ -1166,10 +1172,10 @@ public:
 	DECLARE_CLIENT_RMI_NOATTACH(ClCoopVoice, CoopVoiceParams, eNRT_ReliableUnordered);
 	DECLARE_CLIENT_RMI_NOATTACH(ClCoopSync, CoopSyncParams, eNRT_ReliableOrdered);
 	DECLARE_CLIENT_RMI_NOATTACH(ClCoopShot, CoopShotParams, eNRT_UnreliableUnordered);
-	DECLARE_CLIENT_RMI_NOATTACH(ClCoopVehicle, CoopVehicleParams, eNRT_ReliableUnordered);
+	 DECLARE_CLIENT_RMI_NOATTACH(ClCoopVehicle, CoopVehicleParams, eNRT_UnreliableUnordered);
 	DECLARE_SERVER_RMI_NOATTACH(SvCoopSync, CoopSyncParams, eNRT_ReliableOrdered);
-	DECLARE_CLIENT_RMI_NOATTACH(ClCoopTurret, CoopTurretParams, eNRT_ReliableOrdered);
-	DECLARE_SERVER_RMI_NOATTACH(SvCoopTurret, CoopTurretParams, eNRT_ReliableOrdered);
+	 DECLARE_CLIENT_RMI_NOATTACH(ClCoopTurret, CoopTurretParams, eNRT_UnreliableUnordered);
+	 DECLARE_SERVER_RMI_NOATTACH(SvCoopTurret, CoopTurretParams, eNRT_UnreliableUnordered);
 	DECLARE_SERVER_RMI_NOATTACH(SvCoopProp, CoopPropParams, eNRT_ReliableOrdered);
 	DECLARE_CLIENT_RMI_NOATTACH(ClCoopProp, CoopPropParams, eNRT_ReliableOrdered);
 	DECLARE_CLIENT_RMI_NOATTACH_FAST(ClCoopPropState, CoopPropParams, eNRT_UnreliableUnordered);

@@ -1,0 +1,7 @@
+<EquipPack name="Defense_LAW" primary="LAW">
+ <Items>
+  <LAW type="ItemGivable"/>
+  <FY71 type="ItemGivable"/>
+ </Items>
+ <Ammos/>
+</EquipPack>

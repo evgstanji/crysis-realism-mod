@@ -64,9 +64,19 @@ are gone. In the game, Esc opens the same page.
 **Host:** start **Crysis Coop** and click **Multiplayer → Co-op game**:
 
 * **Continue** carries on the newest campaign from its last checkpoint.
-* **New campaign** starts one on any of the 11 levels. A name is optional.
+* **New campaign** starts one on any of the 11 story levels or either Defense map. A name is optional.
 * **All campaigns** lists your campaigns on this PC and in the cloud. From there
   you can continue one, go back to the checkpoint before, or delete it.
+
+In **Defense - Recovery**, defend the scientist upstairs in the village school. Infantry use routes into the school. If enemies reach the scientist and stay there for eight seconds, she dies and Defense restarts at wave 1 with the starting budget. The village retains its original ammunition and weapons.
+
+In **Defense - Onslaught**, the team starts at Strickland's Gauss tank emplacement. The outpost has a mounted machine gun, five LAWs and 12 individual fragmentation grenades. Infantry rotate among several starting points. Transports drop off their passengers while their driver and gunner stay aboard.
+
+The first wave has 18 points. Each clear adds 4 points and a speed bonus to the next wave, up to 62 points. The 30-second break ends with a five-second countdown. Defense disables manual saves, checkpoints and automatic ammo refills. The current wave restarts if the team goes down.
+
+Edit the wave budget, intervals and enemy limits in `Mods/CXPCoop/Game/Scripts/Coop/CoopDefenseConfig.lua`. Install the same edited file on the host and client and restart the map. The maps use `DefenseApproach`, `DefenseSniper`, `DefenseRoute` and `DefenseDrop` markers that can be moved in Sandbox 2.
+
+Enter `coop_defense_test 1` in the host console before starting the map to try every enemy and vehicle type in one wave. Set it back to `0` for regular waves.
 
 When the level has loaded, the code appears on the screen and in the co-op menu,
 for example `Co-op code: 382615`. It is always the same code for the same host.

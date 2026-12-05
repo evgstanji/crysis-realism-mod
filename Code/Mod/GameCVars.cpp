@@ -132,7 +132,7 @@ void SCVars::InitCVars(IConsole *pConsole)
 	// CXP: усиленный прыжок в СИЛЕ только по удержанию кнопки дольше этого времени
 	pConsole->Register("g_strengthJumpHoldTime", &g_strengthJumpHoldTime, 0.25f, 0, "CXP: hold time (sec) of jump key in strength mode to perform strength jump");
 	// CXP: стоимость единиц энергии для усиленного прыжка в режиме СИЛЫ
-	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 10.0f, 0, "CXP: cost of jump in strenght mode");
+	pConsole->Register("g_strengthJumpCost", &g_strengthJumpCost, 50.0f, 0, "CXP: cost of jump in strenght mode");
 
 	pConsole->Register("g_weaponInertiaMultiplayer", &g_weaponInertiaMultiplayer, -2.5f, 0, "CXP: lag weapon behind the camera");
 
@@ -151,11 +151,12 @@ void SCVars::InitCVars(IConsole *pConsole)
 	// CXP_WPN_07: разлёт осколков, действует со следующего взрыва
 	pConsole->Register("g_cxpFragSpread", &g_cxpFragSpread, 1.0f, 0, "CXP: fragments of explosions: multiplier of the spread strength from <fragments> in the ammo XML. 0 = even in all directions, 1 = as in the XML, 2 = twice as uneven");
 	pConsole->Register("g_cxpFragLog", &g_cxpFragLog, 1, 0, "CXP: 1 = print to the console at every explosion: ammo, fragments, regions and the share of fragments in each");
-	pConsole->Register("g_cxpVehicleDamageLog", &g_cxpVehicleDamageLog, 1, 0, "CXP: 1 = log which vehicle component took how much damage from every hit and explosion");
+	pConsole->Register("g_cxpVehicleDamageLog", &g_cxpVehicleDamageLog, 0, 0, "CXP: 1 = log which vehicle component took how much damage from every hit and explosion");
+	pConsole->Register("g_cxpCombatDebug", &g_cxpCombatDebug, 0, VF_NOT_NET_SYNCED, "CXP: 1 = log hits, reloads, and suit and AI diagnostics on this machine");
 	pConsole->Register("g_cxpCoopDifficulty", &g_cxpCoopDifficulty, 4, 0, "CXP coop: difficulty of a co-op level (1 easy .. 4 Delta = Config/diff_bauer.cfg with the CXP suit); applied when the level loads");
 	// CXP: щелчок пролетающей пули (20.11.2026)
 	pConsole->Register("g_cxpWhizRadius", &g_cxpWhizRadius, 25.0f, 0, "CXP: a supersonic bullet (faster than 343 m/s) passing within this distance of your head makes a crack, metres (4.7 = vanilla); subsonic bullets and grenade fragments stay at 4.7");
-	pConsole->Register("g_cxpWhizDebug", &g_cxpWhizDebug, 1, 0, "CXP: 1 = log every bullet that passed you: [CXP] whiz <ammo> <speed> m/s <distance> m [crack]");
+	pConsole->Register("g_cxpWhizDebug", &g_cxpWhizDebug, 0, 0, "CXP: 1 = log every bullet that passed you: [CXP] whiz <ammo> <speed> m/s <distance> m [crack]");
 	pConsole->Register("cl_cxpFreeAim", &cl_cxpFreeAim, 1, 0, "CXP: free aim (single player) - the mouse first moves the weapon inside a dead zone, the camera turns when it reaches the edge; bullets fly where the weapon points");
 	// CXP: зона расширена вдвое (20.11.2026, было 5 и 3): с малым ходом камеры в зоне её нужно больше
 	// 20.11.2026: 10/6 -> 3/2 - больше 3 градусов неудобно: оружие справа, и трудно понять, куда смотрит ствол
@@ -175,7 +176,21 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("cl_cxpFreeAimZoomLag", &cl_cxpFreeAimZoomLag, 3.0f, 0, "CXP: free aim in the sights - how far the sight may lag behind the centre of the view, degrees without magnification");
 	// CXP: проверка A/B веса стволов (20.11.2026: «калаш ощущается намного легче SCAR и дробовика»)
 	pConsole->Register("cl_cxpWeightTest", &cl_cxpWeightTest, 3, 0, "CXP: A/B test of weapon weight, read by CXP_Loadout.lua - 1: the same free aim time (arms and sight) for every weapon in any suit mode, 2: the same old weapon sway for every weapon in any suit mode, 3: both, 0: by weapon weight as usual");
+	// Vanilla baselines: infantry 70 m; snipers 250/350/500 m (suit variants 150/400 m);
+	// mounted MG 140 m (twice the usual 70 m); Hurricane 70/140 m.
+	pConsole->RegisterFloat("g_cxpAISightInfantry", 1.0f, 0, "CXP: Korean infantry sight multiplier (1 = vanilla, usually 70 m)");
+	pConsole->RegisterFloat("g_cxpAISightSniper", 200.0f, 0, "CXP: Korean sniper sight range in metres");
+	pConsole->RegisterFloat("g_cxpAISightGunner", 1.0f, 0, "CXP: Korean mounted MG and Hurricane gunner sight multiplier (1 = vanilla role range)");
+	pConsole->Register("g_cxpAIFireRangeInfantry", &g_cxpAIFireRangeInfantry, 140.0f, 0, "CXP Coop: Korean infantry rifle attack range in metres; SMGs and shotguns use a shorter range. 0 = engine range");
+	pConsole->RegisterFloat("g_cxpAISniperSpread", 0.375f, 0, "CXP: calm DSG1 AI spread in degrees, full width");
+	pConsole->Register("g_cxpAIFireRangeSniper", &g_cxpAIFireRangeSniper, 200.0f, 0, "CXP Coop: Korean sniper rifle attack range in metres. 0 = engine range");
+	pConsole->Register("g_cxpAIFireRangeGunner", &g_cxpAIFireRangeGunner, 160.0f, 0, "CXP Coop: Korean ground vehicle machine gunner attack range in metres. 0 = engine range");
 	pConsole->Register("g_cxpAIFear", &g_cxpAIFear, 1, 0, "CXP: 1 = AI soldiers' fear: enemy bullets passing by, wounds, deaths of comrades nearby and explosions widen their shot spread (g_cxpAIFearSpread)");
+	pConsole->RegisterInt("g_cxpAIFightBack", 1, 0, "CXP: 1 = suppressed soldiers hold cover and return fire");
+	pConsole->RegisterInt("g_cxpAIHoldCover", 1, 0, "CXP: 1 = suppressed soldiers stay in cover when reacting to bullets or nearby deaths");
+	pConsole->RegisterFloat("g_cxpAIReturnFire", 3.0f, 0, "CXP: time between bursts from cover in seconds (0 = off)");
+	pConsole->RegisterFloat("g_cxpAIThreatMemory", 10.0f, 0, "CXP: how long soldiers remember a threat position in seconds (0 = off)");
+	pConsole->RegisterInt("g_cxpAIFlankAfterHide", 1, 0, "CXP: 1 = soldiers move to flanking cover after recovering from suppression");
 	pConsole->Register("g_cxpAIFearSpread", &g_cxpAIFearSpread, 4.0f, 0, "CXP: AI shot spread at fear 100, degrees (full width); a calm soldier has none");
 	pConsole->Register("g_cxpAIFearHalfLife", &g_cxpAIFearHalfLife, 20.0f, 0, "CXP: AI fear halves in this many seconds");
 	pConsole->Register("g_cxpAIAreaFire", &g_cxpAIAreaFire, 3.0f, 0, "CXP: area fire - a soldier shooting at a target he no longer sees aims at random points of a circle around the place he saw it last; the circle grows up to this radius, m (0 = off)");
@@ -197,7 +212,7 @@ void SCVars::InitCVars(IConsole *pConsole)
 	pConsole->Register("g_cxpAIGrenadeDodge", &g_cxpAIGrenadeDodge, 1, 0, "CXP: 1 = an AI soldier with a player grenade in plain view within 10 m stops firing and runs");
 	pConsole->Register("g_cxpAIDebugLog", &g_cxpAIDebugLog, 1, 0, "CXP: 1 = log AI soldiers within 80 m of the player: seeing and losing the target, time to open fire, decision changes (goal pipe), bursts, running speed, stance ([CXP_AI_T] lines)");
 	pConsole->Register("g_cxpAIFearSupport", &g_cxpAIFearSupport, 1, 0, "CXP: 1 = friends nearby (soldiers, nanosuits, manned vehicles) soften indirect fear: bullets and explosions near an AI soldier, deaths of comrades");
-	pConsole->Register("cl_cxpFreeAimDebug", &cl_cxpFreeAimDebug, 1, 0,"CXP: free aim - 1 = log mode changes with the current settings and how far the weapon went past the edge on every turn");
+	pConsole->Register("cl_cxpFreeAimDebug", &cl_cxpFreeAimDebug, 0, 0,"CXP: free aim - 1 = log mode changes with the current settings and how far the weapon went past the edge on every turn");
 	// CXP_IMM 03 (21.11.2026): weapon feel, _staging\immersion\03_weapon_feel
 	pConsole->Register("cl_cxpRecoilHands", &cl_cxpRecoilHands, 1, 0, "CXP: recoil. 1 = the weapon takes the kick first and the camera the rest (the total angle and the bullets stay the same), 0 = all in the camera, as before");
 	pConsole->Register("cl_cxpRecoilHandsShare", &cl_cxpRecoilHandsShare, 0.75f, 0, "CXP: recoil without the sights - share of a small kick the weapon takes, 0..1");

@@ -2569,8 +2569,8 @@ void COffHand::StartPickUpItem()
 		}
 	}
 
-	//No animation in MP (Crysis Coop: the campaign's hand reaching for it, as in single player)
-	if(gEnv->bMultiplayer && !CoopAI::IsCoopSession())
+	// No offhand grab animation for items in MP (networked weapons/ammo cannot be dragged by client OffHand)
+	if(gEnv->bMultiplayer && (!CoopAI::IsCoopSession() || !gEnv->bServer))
 	{
 		m_currentState = eOHS_PICKING_ITEM2;
 		pPlayer->PickUpItem(m_preHeldEntityId,true);
@@ -2674,12 +2674,10 @@ void COffHand::CoopWatchStuck(float frameTime)
 	}
 	else
 		m_coopOneHandTime = 0.0f;
-	// the body keeps the left hand up at the head, ready to throw (the
-	// "hold_grenade" upper body), with nothing in it. Seen after a thing
-	// caught by the use key was thrown away: "Action" is idle again, the
-	// upper body stays in its "toThrow..." states (even running). Signals do
-	// not end it, a new "Action" does
-	IAnimationGraphState* pGraph = (m_currentState == eOHS_INIT_STATE && GetOwnerActor()) ? GetOwnerActor()->GetAnimationGraphState() : 0;
+	// A throw can be over while its upper-body transition is still active.
+	CActor* pOwner = GetOwnerActor();
+	IAnimationGraphState* pGraph = (m_currentState == eOHS_INIT_STATE && pOwner
+		&& pOwner->GetHealth() > 0 && !pOwner->GetEntity()->GetParent()) ? pOwner->GetAnimationGraphState() : 0;
 	const char* graphState = pGraph ? pGraph->GetCurrentStateName() : 0;
 	const char* upperBody = graphState ? strchr(graphState, '+') : 0;
 	// a grenade held (the pin out, a friend's on the host: its hand state
@@ -2687,14 +2685,26 @@ void COffHand::CoopWatchStuck(float frameTime)
 	const bool holdingGrenade = m_fm && m_fm->IsFiring();
 	if (upperBody && strstr(upperBody, "toThrow") && !holdingGrenade)
 	{
+		const float before = m_coopHandUpTime;
 		m_coopHandUpTime += frameTime;
-		if (m_coopHandUpTime >= 2.0f)
+		if (before < 2.0f && m_coopHandUpTime >= 2.0f)
 		{
-			m_coopHandUpTime = 0.0f;
-			CryLogAlways("[Coop] %s's left hand was up at the head with nothing in it (%s): down again",
-				GetOwnerActor()->GetEntity()->GetName(), graphState);
-			pGraph->SetInput(pGraph->GetInputId("Action"), "none");
-			pGraph->SetInput(pGraph->GetInputId("Action"), "idle");
+			pGraph->SetInput("Signal", "none");
+			pGraph->SetInput("Action", "idle");
+			pGraph->Hurry();
+		}
+		if (before < 3.0f && m_coopHandUpTime >= 3.0f && pOwner->IsPlayer() && !pOwner->IsClient())
+		{
+			// Input changes can leave an already stuck graph in the same state.
+			// Reset it once and restore the weapon pose for the remote player.
+			const auto itemInput = pGraph->GetInputId("Item");
+			char itemPose[256] = {};
+			if (itemInput != IAnimationGraphState::InputID(-1))
+				pGraph->GetInput(itemInput, itemPose);
+			pGraph->Reset();
+			if (itemPose[0])
+				pGraph->SetInput(itemInput, itemPose);
+			pGraph->SetInput("Action", "idle");
 		}
 	}
 	else

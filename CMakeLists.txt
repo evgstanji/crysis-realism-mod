@@ -96,6 +96,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE
 	Code/Mod/CXPTankAim.cpp
 	Code/Mod/CXPVehicleArmor.cpp
 	Code/Mod/CXPVehicleFire.cpp
+	Code/Mod/CXPVisor.cpp
 	Code/Mod/CompatibilityAlienMovementController.cpp
 	Code/Mod/DebugGun.cpp
 	Code/Mod/Detonate.cpp

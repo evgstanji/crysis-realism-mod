@@ -1515,7 +1515,7 @@ void CItem::PickUp(EntityId pickerId, bool sound, bool select, bool keepHistory)
 		// Beni - Is this needed?
 		// move the entity to picker position
 		Matrix34 tm(pActor->GetEntity()->GetWorldTM());
-		tm.AddTranslation(Vec3(0,0,2));
+		//tm.AddTranslation(Vec3(0,0,2));
 		GetEntity()->SetWorldTM(tm);
 	}
 

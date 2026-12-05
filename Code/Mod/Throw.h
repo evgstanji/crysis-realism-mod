@@ -138,6 +138,7 @@ private:
 	bool	m_pulling;
 	bool	m_throwing;
 	bool	m_netfiring;
+	uint32 m_holdSequence;
 	float	m_throw_time;
 	bool  m_forceNextThrow;
 	

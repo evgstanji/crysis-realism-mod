@@ -91,6 +91,9 @@ Paradise Lost	Потерянный рай
 Exodus	Исход
 Ascension	Вознесение
 Reckoning	Возмездие
+Defense - Onslaught	Оборона — Натиск
+Defense - Recovery	Оборона — Восстановление
+wave in progress	идёт волна
 
 # ---- the HUD
 CO-OP code %s  -  %s friend in the game  -  Esc > Co-op game for the co-op menu	КОД КООПА %s  -  друзей в игре: %s  -  Esc > «Кооперативная игра»: меню коопа
@@ -126,6 +129,7 @@ The campaign could not be downloaded	Не удалось скачать камп
 The saved game could not be loaded: the level starts from the beginning	Сохранение не загрузилось: уровень начнётся сначала
 Friends may not be able to join this game: if they cannot, host it again with coop_continue	Друзья, возможно, не смогут войти в эту игру: если не получится, запусти её снова через coop_continue
 Only the host of a co-op game can save	Сохранять может только хост кооп-игры
+Saving is disabled in Defense mode	В режиме обороны сохранения отключены
 The game will be saved as soon as possible (%s)	Игра сохранится, как только будет можно (%s)
 cutscene	идёт ролик
 saving not allowed now	сейчас сохранять нельзя

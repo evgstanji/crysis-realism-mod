@@ -32,7 +32,14 @@ void CItem::NetSetOwnerId(EntityId id)
 	CryLogAlways("%s::NetSetOwnerId(%s)", GetEntity()->GetName(), GetActor(id)?GetActor(id)->GetEntity()->GetName():"null");
 
 	if (id)
-		PickUp(id, true);
+	{
+		if (!gEnv->bServer)
+		{
+			GetEntity()->EnablePhysics(false);
+			Hide(true);
+		}
+		PickUp(id, false, false, false);
+	}
 	else
 	{
 		Drop();
@@ -48,7 +55,10 @@ void CItem::InitClient(int channelId)
 {
 	// send the differences between the current, and the initial setup
 	for (TAccessoryMap::iterator it=m_accessories.begin(); it != m_accessories.end(); ++it)
-		GetGameObject()->InvokeRMI(ClAttachAccessory(), RequestAttachAccessoryParams(it->first.c_str()), eRMI_ToClientChannel, channelId);
+	{
+		const string accessory = CoopAI::IsCoopSession() ? string("+") + it->first.c_str() : string(it->first.c_str());
+		GetGameObject()->InvokeRMI(ClAttachAccessory(), RequestAttachAccessoryParams(accessory.c_str()), eRMI_ToClientChannel, channelId);
+	}
 
 	IActor *pOwner=GetOwnerActor();
 	if (!pOwner)
@@ -109,7 +119,15 @@ IMPLEMENT_RMI(CItem, SvRequestAttachAccessory)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CItem, ClAttachAccessory)
 {
-	DoSwitchAccessory(params.accessory.c_str());
+	const char* accessory = params.accessory.c_str();
+	// Initial state and delayed inventory restoration can describe the same accessory.
+	if (accessory[0] == '+' || accessory[0] == '-')
+	{
+		if ((GetAccessory(accessory + 1) != 0) != (accessory[0] == '+'))
+			DoSwitchAccessory(accessory + 1);
+	}
+	else
+		DoSwitchAccessory(accessory);
 
 	return true;
 }

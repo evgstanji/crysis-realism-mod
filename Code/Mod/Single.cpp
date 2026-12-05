@@ -11,6 +11,7 @@ History:
 
 *************************************************************************/
 #include "StdAfx.h"
+#include "CoopAI.h"
 #include "Single.h"
 #include "Item.h"
 #include "Weapon.h"
@@ -1065,7 +1066,7 @@ void CSingle::StartReload(int zoomed)
 	IEntityClass* ammo = m_fireparams.ammo_type_class;
 
 	// Ammo and timing on both peers reveal where the reload waits.
-	if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+	if (g_pGameCVars->g_cxpCombatDebug && gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 		CryLogAlways("[CoopReload] start t=%.3f server=%d weapon=%s owner=%u clip=%d reserve=%d", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetOwnerId(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo));
 	m_pWeapon->OnStartReload(m_pWeapon->GetOwnerId(), ammo);
 
@@ -1073,6 +1074,8 @@ void CSingle::StartReload(int zoomed)
 	//This way we can verify that the scheduled EndReloadAction matches this StartReload call... 
 	m_reloadStartFrame = gEnv->pRenderer->GetFrameID();
 
+	if (g_pGameCVars->g_cxpCombatDebug)
+		CryLogAlways("[CoopReload] bullet chamber: %d, ammoCount %d", m_fireparams.bullet_chamber, m_pWeapon->GetAmmoCount(ammo));
 	if (m_fireparams.bullet_chamber)
 	{
 		int ammoCount = m_pWeapon->GetAmmoCount(ammo);
@@ -1082,13 +1085,19 @@ void CSingle::StartReload(int zoomed)
 			action = m_actions.reload_chamber_empty.c_str();
 	}
 
+	if (g_pGameCVars->g_cxpCombatDebug)
+		CryLogAlways("[CoopReload] current bullet chamber is \"full\": %s, \"empty\": %s", m_actions.reload_chamber_full.c_str(), m_actions.reload_chamber_empty.c_str());
+
 	m_pWeapon->PlayAction(action);
+
 
 	int time = 0;
 
 	if(m_pWeapon->IsOwnerFP())
 	{
 		uint animTime=m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson);
+		if (g_pGameCVars->g_cxpCombatDebug)
+			CryLogAlways("[CoopReload] action=%s fp=%d animTime=%u reload_time=%.2f", action, (int)m_pWeapon->IsOwnerFP(), animTime, m_fireparams.reload_time);
 		// Missing first-person animation must not complete the local reload in one frame.
 		if (animTime==0)
 			animTime=(uint)(m_fireparams.reload_time*1000.0f);
@@ -1099,8 +1108,21 @@ void CSingle::StartReload(int zoomed)
 	}
 	else
 	{
-		m_pWeapon->GetScheduler()->TimerAction((uint)(m_fireparams.reload_time*1000), CSchedulerAction<EndReloadAction>::Create(EndReloadAction(this, zoomed, m_reloadStartFrame)), false);
-		time=(int)(MAX(0,((m_fireparams.reload_time*1000)-m_fireparams.slider_layer_time)));
+		uint reloadTime = (uint)(m_fireparams.reload_time * 1000.0f);
+		if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+		{
+			uint animTime = m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_FirstPerson);
+			if (animTime == 0)
+				animTime = m_pWeapon->GetCurrentAnimationTime(CItem::eIGS_ThirdPerson);
+			if (animTime > 0)
+				reloadTime = animTime;
+			else if (m_fireparams.bullet_chamber && action == m_actions.reload_chamber_full)
+				reloadTime = (uint)(reloadTime * 0.65f);
+			if (reloadTime > 1200)
+				reloadTime -= 500;
+		}
+		m_pWeapon->GetScheduler()->TimerAction(reloadTime, CSchedulerAction<EndReloadAction>::Create(EndReloadAction(this, zoomed, m_reloadStartFrame)), false);
+		time=(int)(MAX(0,((int)reloadTime - (int)m_fireparams.slider_layer_time)));
 	}
 
 	//Proper end reload timing for MP only (for clients, not host)
@@ -1122,7 +1144,7 @@ void CSingle::EndReload(int zoomed)
 	m_spinUpTime = m_firing?m_fireparams.spin_up_time:0.0f;
 
 	IEntityClass* ammo = m_fireparams.ammo_type_class;
-	if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+	if (g_pGameCVars->g_cxpCombatDebug && gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 		CryLogAlways("[CoopReload] end t=%.3f server=%d weapon=%s owner=%u clip=%d reserve=%d pending=%d cancelled=%d", gEnv->pTimer->GetCurrTime(), (int)gEnv->bServer, m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetOwnerId(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo), (int)m_reloadPending, (int)m_reloadCancelled);
 	m_pWeapon->OnEndReload(m_pWeapon->GetOwnerId(), ammo);
 
@@ -1150,7 +1172,7 @@ void CSingle::EndReload(int zoomed)
 				m_pWeapon->SetInventoryAmmoCount(ammo, m_pWeapon->GetInventoryAmmoCount(ammo)-refill);
 		
 			// Record the authoritative ammunition after the refill.
-			if (gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
+			if (g_pGameCVars->g_cxpCombatDebug && gEnv->bMultiplayer && m_pWeapon->GetOwnerActor() && m_pWeapon->GetOwnerActor()->IsPlayer())
 				CryLogAlways("[CoopReload] server refill t=%.3f weapon=%s clip=%d reserve=%d", gEnv->pTimer->GetCurrTime(), m_pWeapon->GetEntity()->GetName(), m_pWeapon->GetAmmoCount(ammo), m_pWeapon->GetInventoryAmmoCount(ammo));
 			m_pWeapon->SendEndReload();
 
@@ -1418,6 +1440,21 @@ public:
 	}
 };
 
+// CryAI supplies a straight firing direction for the DSG-1's instant handler.
+static Vec3 CXPCompensateSniperDrop(const Vec3 &dir, float range, float speed, const Vec3 &gravity)
+{
+	const Vec3 aim = dir * range;
+	float flightTime = range / speed;
+	Vec3 adjusted = aim;
+	for (int i = 0; i < 3; ++i)
+	{
+		adjusted = aim - gravity * (0.5f * flightTime * flightTime);
+		flightTime = adjusted.GetLength() / speed;
+	}
+	return adjusted.GetNormalizedSafe(dir);
+}
+
+//------------------------------------------------------------------------
 bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 {
 	IEntityClass* ammo = m_fireparams.ammo_type_class;
@@ -1453,18 +1490,63 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 		return false;
 	}
 
-	CXPOnShot();	// CXP_IMM W15, W26
+	const bool aiSniper = gEnv->bServer && pActor && !pActor->IsPlayer() && ammo
+		&& m_pWeapon->GetEntity()->GetClass() == CItem::sDSG1Class;
+	Vec3 aim(ZERO);
+	EntityId aimTarget = 0;
+	const bool useVisibleAim = aiSniper && CXPAIFear::GetSniperAim(pActor->GetEntity(), aim, aimTarget);
+	if (useVisibleAim && aim.IsZero())
+		return false;
 
-	// Aim assistance
 	m_pWeapon->AssistAiming();
 
-  bool bHit = false;
-  ray_hit rayhit;	 
-  rayhit.pCollider = 0;
-  
-  Vec3 hit = GetProbableHit(WEAPON_HIT_RANGE, &bHit, &rayhit);
-	Vec3 pos = GetFiringPos(hit);
-	Vec3 dir = ApplySpread(GetFiringDir(hit, pos), GetSpread());
+	bool bHit = false;
+	ray_hit rayhit;
+	rayhit.pCollider = 0;
+	Vec3 hit = GetProbableHit(WEAPON_HIT_RANGE, &bHit, &rayhit);
+	Vec3 pos = GetFiringPos(useVisibleAim ? aim : hit);
+	Vec3 dir = GetFiringDir(hit, pos);
+	if (aiSniper)
+	{
+		if (useVisibleAim)
+		{
+			const Vec3 toTarget = aim - pos;
+			if (toTarget.GetLengthSquared() < 0.01f)
+				return false;
+			IPhysicalEntity *skip[10];
+			const int nSkip = GetSkipEntities(m_pWeapon, skip, 10);
+			ray_hit cover;
+			if (gEnv->pPhysicalWorld->RayWorldIntersection(pos, toTarget, ent_all,
+				rwi_stop_at_pierceable | rwi_colltype_any, &cover, 1, skip, nSkip) > 0)
+			{
+				IEntity *pBlocker = cover.pCollider ? gEnv->pEntitySystem->GetEntityFromPhysics(cover.pCollider) : 0;
+				if (!pBlocker || pBlocker->GetId() != aimTarget)
+				{
+					CXPAIFear::LogSniperHold(pActor->GetEntity(), "shot blocked before reaching target");
+					return false;
+				}
+			}
+			dir = toTarget.GetNormalized();
+			hit = aim;
+		}
+		else if (IMovementController *pMovement = pActor->GetMovementController())
+		{
+			SMovementState state;
+			pMovement->GetMovementState(state);
+			aim = state.fireTarget;
+		}
+		const SAmmoParams *pAmmo = g_pGame->GetWeaponSystem()->GetAmmoParams(ammo);
+		if (!aim.IsZero() && !dir.IsZero() && pAmmo && pAmmo->pParticleParams && !is_unused(pAmmo->pParticleParams->gravity))
+		{
+			const float range = (aim - pos).GetLength();
+			const float speed = pAmmo->speed * m_speed_scale + GetFiringVelocity(dir).Dot(dir);
+			if (range > 0.1f && speed > 1.0f)
+				dir = CXPCompensateSniperDrop(dir, range, speed, pAmmo->pParticleParams->gravity);
+		}
+	}
+
+	CXPOnShot();	// CXP_IMM W15, W26
+	dir = ApplySpread(dir, GetSpread());
 	CXPVehicleArmor::CorrectAIShot(m_pWeapon, m_fireparams.ammo_type_class, pos, dir);	// CXP_VEH 33: a bot's cannon at the hull of a vehicle
 	Vec3 vel = GetFiringVelocity(dir);
 
@@ -1562,7 +1644,7 @@ bool CSingle::Shoot(bool resetAnimation, bool autoreload, bool noSound)
 	else
 		tracerhit = pos + dir * WEAPON_HIT_RANGE;
 
-	CheckNearMisses(hit, pos, dir, WEAPON_HIT_RANGE, 1.0f);
+	CheckNearMisses(tracerhit, pos, dir, WEAPON_HIT_RANGE, 1.0f);
 
 	CProjectile *pAmmo = m_pWeapon->SpawnAmmo(ammo, false);
 	if (pAmmo)
@@ -2000,6 +2082,7 @@ Vec3 CSingle::GetFiringPos(const Vec3 &probableHit) const
 Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
 {
   static Vec3 dir;
+	CActor *pActor = m_pWeapon->GetOwnerActor();
 
 	if (m_fireparams.autoaim && m_fireparams.autoaim_autofiringdir)
 	{
@@ -2027,6 +2110,17 @@ Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
 		}
 	}
 	
+	if (pActor && !pActor->IsPlayer() && !m_pWeapon->IsMounted())
+	{
+		Vec3 target;
+		if (CXPAIFear::ApplyCloseAim(pActor->GetEntity(), target))
+		{
+			const Vec3 toTarget = target - firingPos;
+			if (toTarget.GetLengthSquared() > 0.0001f)
+				return toTarget.GetNormalized();
+		}
+	}
+
 	IWeaponFiringLocator *pLocator = m_pWeapon->GetFiringLocator();
 	if (pLocator)
   { 
@@ -2039,7 +2133,6 @@ Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
 
   dir = m_pWeapon->GetEntity()->GetWorldRotation().GetColumn1();
 
-	CActor *pActor = m_pWeapon->GetOwnerActor();
 	IMovementController * pMC = pActor ? pActor->GetMovementController() : 0;
 	if (pMC)
 	{
@@ -2061,8 +2154,6 @@ Vec3 CSingle::GetFiringDir(const Vec3 &probableHit, const Vec3& firingPos) const
 		{
 			Vec3 cxpTarget;
 			if (CXPAIFear::ApplyAreaFire(pActor->GetEntity(), info.fireTarget, cxpTarget))
-				dir = (cxpTarget-firingPos).normalized();
-			else if (CXPAIFear::ApplyCloseAim(pActor->GetEntity(), cxpTarget) && (cxpTarget-firingPos).GetLengthSquared() > 0.16f)	// CXP_AI_7: вблизи - прямо в корпус
 				dir = (cxpTarget-firingPos).normalized();
 		}
 	}  

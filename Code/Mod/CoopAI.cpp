@@ -73,6 +73,7 @@ namespace
 	int s_totalAIShots = 0;
 	void ResetSync();
 	void ResetTurretSync();
+	void ResetVehicleSyncAfterLoad();
 	void RefreshVehicleSkeletons();
 	void UpdateSkeletonRefresh();
 	void CaptureHideBase();
@@ -452,7 +453,7 @@ namespace
 			pWeapon->DoSwitchAccessory(switches[i].c_str());
 			SAccessorySync a;
 			a.item = pWeapon->GetEntityId();
-			a.accessory = switches[i];
+			a.accessory = string(on ? "-" : "+") + switches[i];
 			a.wait = 0.5f;
 			s_accessorySync.push_back(a);
 			done += (done.empty() ? "" : ",") + string(on ? "-" : "+") + switches[i];
@@ -933,6 +934,7 @@ namespace
 	std::map<string, int> s_loadHides;
 	// (a client: the server's last word on an entity's hiding)
 	std::map<EntityId, bool> s_serverHidden;
+	std::set<EntityId> s_vehicleVisibilityDirty;
 	bool s_coopServerLoading = false;
 	bool s_coopLevelLoading = false;
 	bool s_coopLevelActive = false;
@@ -1189,8 +1191,13 @@ namespace
 				const bool vehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(pEntity->GetId()) != 0;
 				if (s_inLoading)
 					++s_loadHides[string(vehicle ? "vehicles" : pEntity->GetClass()->GetName()) + (event.event == ENTITY_EVENT_HIDE ? " hidden" : " shown")];
-				else if (vehicle)
-					CryLogAlways("[CoopSync] vehicle %s %s by this game itself", pEntity->GetName(), event.event == ENTITY_EVENT_HIDE ? "hidden" : "shown");
+				if (vehicle)
+				{
+					if (!s_inLoading)
+						CryLogAlways("[CoopSync] vehicle %s %s by this game itself", pEntity->GetName(), event.event == ENTITY_EVENT_HIDE ? "hidden" : "shown");
+					if (s_serverHidden.count(pEntity->GetId()))
+						s_vehicleVisibilityDirty.insert(pEntity->GetId());
+				}
 			}
 			if ((event.event == ENTITY_EVENT_HIDE || event.event == ENTITY_EVENT_UNHIDE) && !s_inLoading && !CoopAI::TraceOn())
 			{
@@ -2225,7 +2232,9 @@ namespace
 		base = base ? base + 1 : levelName;
 		if (!base || strnicmp(base, "coop_", 5) != 0)
 			return;
-		const string level = base + 5;
+		const char* shortName = base + 5;
+		const string level = stricmp(shortName, "defense") == 0 ? "tank"
+			: stricmp(shortName, "defense_school") == 0 ? "village" : shortName;
 		// the game's folder: Bin32's parent
 		char exe[520] = "";
 		GetModuleFileNameA(0, exe, sizeof(exe));
@@ -2427,7 +2436,8 @@ namespace
 		IActorIteratorPtr pActors = g_pGame->GetIGameFramework()->GetIActorSystem()->CreateActorIterator();
 		while (IActor* pActor = pActors->Next())
 		{
-			if (pActor->IsPlayer())
+			// Defense reinforcements have a fixed dynamic payload from spawn.
+			if (pActor->IsPlayer() || CoopAI::IsDefenseSoldier(*pActor->GetEntity()))
 				continue;
 			if (s_aiAspectsOff.insert(pActor->GetEntityId()).second)
 			{
@@ -2437,6 +2447,11 @@ namespace
 		}
 		return n;
 	}
+}
+
+bool CoopAI::IsDefenseSoldier(const IEntity& entity)
+{
+	return !strncmp(entity.GetName(), "Defense_", 8) && !strcmp(entity.GetClass()->GetName(), "Grunt");
 }
 
 bool CoopAI::GetStealth(float& bar, float& exposure)
@@ -2605,6 +2620,13 @@ void CoopAI::OnLoadingComplete()
 			if (!(pEntity->GetFlags() & ENTITY_FLAG_NEVER_NETWORK_STATIC))
 				s_levelEntityIds.insert(pEntity->GetId());
 		CryLogAlways("[CoopAI] %d entities of the level file", (int)s_levelEntityIds.size());
+	}
+	if (!gEnv->bServer && s_coopLevelLoading && gEnv->p3DEngine)
+	{
+		// Level graphs may initialize these screen effects during the client's SP load.
+		gEnv->p3DEngine->SetPostEffectParam("RainDrops_Amount", 0.0f);
+		gEnv->p3DEngine->SetPostEffectParam("WaterDroplets_Amount", 0.0f);
+		gEnv->p3DEngine->SetPostEffectParam("WaterFlow_Amount", 0.0f);
 	}
 	s_coopLevelLoading = false;
 	CoopHeap::Check("loaded: level entities");
@@ -2910,8 +2932,10 @@ void CoopAI::OnGameLoaded(bool clientsKept)
 	DisableScriptPhysicsSync();
 	// the snapshots describe the players before the load
 	s_invSnapshots.clear();
+	ResetFlowMirror();
 	// (the guns' turns received before it: the loaded vehicles have their own)
 	ResetTurretSync();
+	ResetVehicleSyncAfterLoad();
 	RefreshVehicleSkeletons();
 	CryLogAlways("[CoopAI] saved game loaded: dynamic network aspects switched off for %d AI actors", ai);
 	// The load replaces every vehicle's weapons. A friend who joins later
@@ -3298,6 +3322,13 @@ namespace
 						// whole world, a thousand messages, every 10 s)
 						if (!pActor->IsClient())
 						{
+							INetChannel* pNetChannel = g_pGame->GetIGameFramework()->GetNetChannel(r.channel);
+							if (pNetChannel && pNetChannel->GetContextViewState() < eCVS_InGame)
+							{
+								r.t = 1.0f;
+								++i;
+								continue;
+							}
 							pRules->CoopSendObjectives(r.channel);
 							// Later retries send objectives only; replay the world once after joining.
 							if (r.left == 3) SendSyncHistory(r.channel);
@@ -3325,7 +3356,20 @@ void CoopAI::QueueObjectiveResend(int channelId)
 namespace
 {
 	// AI soldiers' movement to the clients (5 per second, near the players)
+	struct SAIMoveCache
+	{
+		uint8 stance;
+		Vec3 move;
+		Vec3 look;
+		bool sprint;
+		bool aiming;
+		string action;
+		float sentAt;
+		SAIMoveCache(): stance(255), move(ZERO), look(ZERO), sprint(false), aiming(false), sentAt(-100.0f) {}
+	};
+	std::map<EntityId, SAIMoveCache> s_aiMoveCache;
 	float s_aiMoveTimer = 0.0f;
+
 	void SendAIMovement(float frameTime)
 	{
 		s_aiMoveTimer += frameTime;
@@ -3336,7 +3380,6 @@ namespace
 		if (!pRules)
 			return;
 		IActorSystem* pActorSystem = g_pGame->GetIGameFramework()->GetIActorSystem();
-		// positions of the remote players
 		std::vector<Vec3> remote;
 		IActorIteratorPtr pIt = pActorSystem->CreateActorIterator();
 		while (IActor* pA = pIt->Next())
@@ -3344,12 +3387,19 @@ namespace
 				remote.push_back(pA->GetEntity()->GetWorldPos());
 		if (remote.empty())
 			return;
-		// Count the bots whose movement can actually be sent to clients.
+
+		const float now = gEnv->pTimer->GetCurrTime();
 		int candidates = 0, unbound = 0, sent = 0;
 		IActorIteratorPtr pIt2 = pActorSystem->CreateActorIterator();
 		while (IActor* pA = pIt2->Next())
 		{
 			if (pA->IsPlayer() || pA->GetHealth() <= 0 || static_cast<CActor*>(pA)->GetActorClass() != CPlayer::GetActorClassType())
+				continue;
+			IEntity* pEnt = pA->GetEntity();
+			if (pEnt->IsHidden())
+				continue;
+			IAIObject* pAI = pEnt->GetAI();
+			if (pAI && !pAI->IsEnabled())
 				continue;
 			++candidates;
 			if (!CoopAI::IsNetBound(pA->GetEntityId()))
@@ -3357,16 +3407,17 @@ namespace
 				++unbound;
 				continue;
 			}
-			const Vec3 p = pA->GetEntity()->GetWorldPos();
+			const Vec3 p = pEnt->GetWorldPos();
 			bool nearAny = false;
 			for (size_t i = 0; i < remote.size() && !nearAny; ++i)
-				nearAny = (p - remote[i]).GetLengthSquared() < 250.0f * 250.0f;
+				nearAny = (p - remote[i]).GetLengthSquared() < 150.0f * 150.0f;
 			if (!nearAny)
 				continue;
+
 			SSerializedPlayerInput in;
-			static_cast<CPlayer*>(pA)->GetAIInputState(in);
-			// The pose graph needs the host's persistent action as well as movement.
 			CPlayer* player = static_cast<CPlayer*>(pA);
+			player->GetAIInputState(in);
+			const bool aiming = player->CoopIsAIAiming();
 			char action[256] = "";
 			if (IAnimationGraphState* graph = player->GetAnimationGraphState())
 			{
@@ -3374,12 +3425,31 @@ namespace
 				if (id != (IAnimationGraphState::InputID)-1)
 					graph->GetInput(id, action);
 			}
-			pRules->CoopSendAIMove(pA->GetEntityId(), in.stance, in.deltaMovement, in.lookDirection, in.sprint, player->CoopIsAIAiming(), action);
+
+			SAIMoveCache& c = s_aiMoveCache[pA->GetEntityId()];
+			const bool clockReset = now < c.sentAt;
+			const bool changed = c.stance != in.stance
+				|| c.sprint != in.sprint
+				|| c.aiming != aiming
+				|| c.action != action
+				|| (c.move - in.deltaMovement).GetLengthSquared() > 0.01f
+				|| c.look.Dot(in.lookDirection) < 0.995f;
+			if (!changed && !clockReset && (now - c.sentAt) < 1.0f)
+				continue;
+
+			c.stance = in.stance;
+			c.move = in.deltaMovement;
+			c.look = in.lookDirection;
+			c.sprint = in.sprint;
+			c.aiming = aiming;
+			c.action = action;
+			c.sentAt = now;
+
+			pRules->CoopSendAIMove(*pEnt, in.stance, in.deltaMovement, in.lookDirection, in.sprint, aiming, action);
 			++sent;
 		}
 		static float nextLog = 0.0f;
-		const float now = gEnv->pTimer->GetCurrTime();
-		if (now >= nextLog)
+		if (now < nextLog - 10.0f || now >= nextLog)
 		{
 			CryLogAlways("[CoopAIMove] server candidates=%d unbound=%d sent=%d", candidates, unbound, sent);
 			nextLog = now + 10.0f;
@@ -4154,7 +4224,7 @@ namespace
 					continue;
 				if (!static_cast<CActor*>(pActor)->CheckInventoryRestrictions(pClass->GetName()))
 					continue;
-				pFramework->GetIItemSystem()->GiveItem(pActor, pClass->GetName(), false, false, true);
+				pFramework->GetIItemSystem()->GiveItem(pActor, pClass->GetName(), false, false, false);
 				// Mark a class as granted only after it enters the inventory.
 				if (!pInv->GetItemByClass(pClass))
 					continue;
@@ -4310,6 +4380,13 @@ namespace
 		s_fireHeld.swap(held);
 	}
 
+	float CoopSightRange(const AgentParameters& params, bool alerted)
+	{
+		const float range = params.m_PerceptionParams.sightRange > 0.0f ? params.m_PerceptionParams.sightRange : 60.0f;
+		const float envScale = alerted ? params.m_PerceptionParams.sightEnvScaleAlarmed : params.m_PerceptionParams.sightEnvScaleNormal;
+		return range * max(envScale, 0.5f) * max(params.m_PerceptionParams.perceptionScale.visual, 0.1f);
+	}
+
 	bool CoopCanSee(IAIObject* pAI, IEntity* pAIEntity, IActor* pPlayer, const AgentParameters& params, bool alerted)
 	{
 		s_visionWhy[0] = 0;
@@ -4320,11 +4397,7 @@ namespace
 		const Vec3 target = pPlayerAI ? pPlayerAI->GetPos() : pPlayerEntity->GetWorldPos() + Vec3(0, 0, 1.5f);
 		Vec3 dir = target - eye;
 		const float dist = dir.GetLength();
-		float range = params.m_PerceptionParams.sightRange;
-		if (range <= 0.0f)
-			range = 60.0f;
-		range *= alerted ? max(params.m_PerceptionParams.sightEnvScaleAlarmed, 0.5f) : max(params.m_PerceptionParams.sightEnvScaleNormal, 0.5f);
-		range *= max(params.m_PerceptionParams.perceptionScale.visual, 0.1f);
+		const float range = CoopSightRange(params, alerted);
 		if (dist > range || dist < 0.01f)
 		{
 			_snprintf(s_visionWhy, sizeof(s_visionWhy), "range %.0f > %.0f", dist, range);
@@ -4499,11 +4572,12 @@ namespace
 				continue;
 			const AgentParameters& params = pAIActor->GetParameters();
 			const bool alerted = pAI->GetProxy() && pAI->GetProxy()->GetAlertnessState() > 0;
+			const float broadRange = max(200.0f, CoopSightRange(params, alerted) + 3.0f);
 			for (size_t i = 0; i < players.size(); ++i)
 			{
 				IActor* pPlayer = players[i];
 				IAIObject* pPlayerAI = pPlayer->GetEntity()->GetAI();
-				if ((pPlayer->GetEntity()->GetWorldPos() - pEntity->GetWorldPos()).GetLengthSquared() > 200.0f * 200.0f)
+				if ((pPlayer->GetEntity()->GetWorldPos() - pEntity->GetWorldPos()).GetLengthSquared() > broadRange * broadRange)
 					continue;
 				if (!pAI->IsHostile(pPlayerAI))
 				{
@@ -4706,6 +4780,8 @@ namespace
 		IGameFramework* pFramework = g_pGame->GetIGameFramework();
 		IActor* pLocal = pFramework->GetClientActor();
 		std::vector<Vec3> joiners;
+		const bool defense = gEnv->pEntitySystem->FindEntityByName("DefenseTankOutpost")
+			|| gEnv->pEntitySystem->FindEntityByName("DefenseSchoolOutpost");
 		IActorIteratorPtr pIt = pFramework->GetIActorSystem()->CreateActorIterator();
 		ICVar* pAnimCVar = gEnv->pConsole->GetCVar("coop_animate_near_joiners");
 		const bool animate = !pAnimCVar || pAnimCVar->GetIVal() != 0;
@@ -4775,7 +4851,7 @@ namespace
 				nearest = min(nearest, (pEntity->GetWorldPos() - joiners[i]).GetLength());
 			if (animate)
 			{
-				if (nearest < kWakeDistance)
+				if (defense || nearest < kWakeDistance)
 					SetAlwaysAnimated(pEntity, true);
 				else if (nearest > kWakeDistance * 1.5f)
 					SetAlwaysAnimated(pEntity, false);
@@ -4847,7 +4923,7 @@ namespace
 			s_farSince = -1.0f;
 		else if (s_farSince < 0.0f)
 			s_farSince = farNow;
-		const bool wantAll = farthest > 50.0f && farNow - s_farSince > 2.0f;
+		const bool wantAll = defense || (farthest > 50.0f && farNow - s_farSince > 2.0f);
 		if (ICVar* pAll = gEnv->pConsole->GetCVar("ai_UpdateAllAlways"))
 		{
 			if (wantAll && !s_updateAllOn)
@@ -5071,9 +5147,23 @@ namespace
 {
 	const char FLOW_SEP = '\x1f';
 
+	bool IsLocalVisorImageEffect(const char* type)
+	{
+		return type && (!stricmp(type, "Image:EffectCondensation")
+		|| !stricmp(type, "Image:EffectBloodSplats")
+		|| !stricmp(type, "Image:EffectFrost")
+		|| !stricmp(type, "Image:RainDrops")
+		|| !stricmp(type, "Image:EffectWaterDroplets")
+		|| !stricmp(type, "Image:EffectWaterFlow")
+		|| !stricmp(type, "Image:FilterRadialBlur")
+		|| !stricmp(type, "Image:FilterSharpen")
+		|| !stricmp(type, "Image:FilterBlur"));
+	}
+
 	bool IsMirroredType(const char* type)
 	{
-		if (!type || !s_pFlowMirror)
+		
+		if (!type || !s_pFlowMirror || IsLocalVisorImageEffect(type))
 			return false;
 		const char* list = s_pFlowMirror->GetString();
 		if (!list || !list[0])
@@ -5099,6 +5189,8 @@ namespace
 
 	bool IsReplayedType(const char* type)
 	{
+		if (IsLocalVisorImageEffect(type) || !stricmp(type, "HUD:HUDControl"))
+			return false;
 		// state that a late joiner must see (not one-shot events): screen
 		// state, and what the story did to objects' looks (a monitor's video,
 		// swapped materials)
@@ -5585,7 +5677,26 @@ namespace
 		return strstr(lower.c_str(), "gate") || strstr(lower.c_str(), "door") || strstr(lower.c_str(), "barrel");
 	}
 
-	enum ESyncKind { eSync_Music = 17, eSync_Stealth = 14, eSync_Radar = 1, eSync_Sequence = 2, eSync_TimeOfDay = 3, eSync_Hide = 5, eSync_AIState = 6, eSync_Progress = 7, eSync_DebugLook = 8, eSync_HostPlayer = 9, eSync_Usable = 10, eSync_PlayerSeat = 11, eSync_SuitMode = 12, eSync_Revive = 13 };
+	enum ESyncKind
+	{
+		eSync_Radar = 1,
+		eSync_Sequence = 2,
+		eSync_TimeOfDay = 3,
+		eSync_Hide = 5,
+		eSync_AIState = 6,
+		eSync_Progress = 7,
+		eSync_DebugLook = 8,
+		eSync_HostPlayer = 9,
+		eSync_Usable = 10,
+		eSync_PlayerSeat = 11,
+		eSync_SuitMode = 12,
+		eSync_Revive = 13,
+		eSync_Stealth = 14,
+		eSync_Music = 17,
+		eSync_VehiclePose = 18,
+		eSync_CorpsePosition = 19,
+		eSync_VehicleReset = 20,
+	};
 	// client: the host's player (the campaign's player; the others are extra)
 	EntityId s_hostPlayerId = 0;
 	// debugging (client): the local player's camera is kept on this entity
@@ -5632,13 +5743,55 @@ namespace
 	// that had rested a while for "older": the companion's copy of the jeep
 	// stayed at the start for the whole ride and its gun saw nobody within
 	// 150 m; the user's game of 2026-10-18)
-	struct SVehSent { Vec3 pos; Quat rot; bool moving; float at; uint16 seq; SVehSent(): pos(ZERO), moving(false), at(-100.0f), seq(0) { rot.SetIdentity(); } };
+	struct SVehSent { Vec3 pos; Quat rot; bool moving, visible; float at; uint16 seq; SVehSent(): pos(ZERO), moving(false), visible(false), at(-100.0f), seq(0) { rot.SetIdentity(); } };
 	std::map<EntityId, SVehSent> s_vehSent;          // server
+	uint16 s_vehGeneration = 0;
 	float s_vehMirrorTimer = 0.0f;
 	unsigned s_vehSentTotal = 0;
 	struct SVehMirror { Vec3 server, local; int stuck; bool active, have; uint16 seq; float at, refusedAt; int refused;
 		SVehMirror(): server(ZERO), local(ZERO), stuck(0), active(false), have(false), seq(0), at(-100.0f), refusedAt(-100.0f), refused(0) {} };
 	std::map<EntityId, SVehMirror> s_vehMirror;      // client
+	std::map<EntityId, EntityId> s_vehLocalIds;       // server ID -> local ID, from the named pose
+	struct SPendingVehiclePose { string name; CGameRules::CoopVehicleParams state; float until; };
+	std::map<EntityId, SPendingVehiclePose> s_pendingVehiclePoses;
+
+	void ResetVehicleMirror()
+	{
+		s_vehMirror.clear();
+		s_vehLocalIds.clear();
+		s_pendingVehiclePoses.clear();
+	}
+
+	void ResetVehicleSyncAfterLoad()
+	{
+		if (!gEnv->bServer)
+			return;
+		++s_vehGeneration;
+		s_vehSent.clear();
+		s_vehMirrorTimer = 0.0f;
+	}
+
+	void ApplyVehiclePoses()
+	{
+		IVehicleSystem* pVehicles = g_pGame->GetIGameFramework()->GetIVehicleSystem();
+		const float now = gEnv->pTimer->GetAsyncCurTime();
+		for (std::map<EntityId, SPendingVehiclePose>::iterator it = s_pendingVehiclePoses.begin(); it != s_pendingVehiclePoses.end(); )
+		{
+			const SPendingVehiclePose& pending = it->second;
+			IEntity* pEntity = CoopAI::MirrorEntity(it->first, pending.name.c_str(), -1);
+			if (pEntity && pVehicles->GetVehicle(pEntity->GetId()))
+			{
+				const CGameRules::CoopVehicleParams& p = pending.state;
+				s_vehLocalIds[it->first] = pEntity->GetId();
+				CoopAI::OnVehicleState(it->first, p.generation, p.seq, p.pos, p.rot, p.vel, p.w, true);
+				s_pendingVehiclePoses.erase(it++);
+			}
+			else if (now >= pending.until)
+				s_pendingVehiclePoses.erase(it++);
+			else
+				++it;
+		}
+	}
 
 	// testing: coop_test_vehseq_skip N (host): every vehicle's next state is
 	// numbered N higher (as after a long rest with the old shared counter)
@@ -5680,16 +5833,46 @@ namespace
 		IEntity* pEntity = pVehicle->GetEntity();
 		IPhysicalEntity* pPhys = pEntity->GetPhysics();
 		pe_status_dynamics dyn;
-		if (!pPhys || !pPhys->GetStatus(&dyn))
-			return false;
 		params.id = pEntity->GetId();
+		params.generation = s_vehGeneration;
 		params.seq = 0;    // numbered by the sender when it really goes out
 		params.pos = pEntity->GetWorldPos();
 		params.rot = pEntity->GetWorldRotation();
-		params.vel = dyn.v;
-		params.w = dyn.w;
-		moving = dyn.v.len2() > 0.04f || dyn.w.len2() > 0.01f;
-		return true;
+		if (pPhys && pPhys->GetStatus(&dyn))
+		{
+			params.vel = dyn.v;
+			params.w = dyn.w;
+		}
+		moving = params.vel.len2() > 0.04f || params.w.len2() > 0.01f;
+		return params.pos.IsValid() && params.rot.IsValid();
+	}
+
+	void SendVehiclePose(CGameRules* pRules, IEntity* pEntity, const CGameRules::CoopVehicleParams& p, int channelId)
+	{
+		string pose;
+		pose.Format("%.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g",
+			p.pos.x, p.pos.y, p.pos.z, p.rot.w, p.rot.v.x, p.rot.v.y, p.rot.v.z,
+			p.vel.x, p.vel.y, p.vel.z, p.w.x, p.w.y, p.w.z);
+		pRules->CoopSendSync(eSync_VehiclePose, p.generation, p.id, pEntity->GetName(), pose.c_str(), p.seq, 0.0f, channelId);
+	}
+
+	void ReapplyVehicleVisibility()
+	{
+		if (s_inLoading || s_vehicleVisibilityDirty.empty())
+			return;
+		std::set<EntityId> dirty;
+		dirty.swap(s_vehicleVisibilityDirty);
+		for (std::set<EntityId>::const_iterator it = dirty.begin(); it != dirty.end(); ++it)
+			if (IEntity* pEntity = gEnv->pEntitySystem->GetEntity(*it))
+			{
+				const bool hidden = CoopAI::ServerSaysHidden(*it);
+				if (pEntity->IsHidden() != hidden)
+				{
+					s_applyingSync = true;
+					pEntity->Hide(hidden);
+					s_applyingSync = false;
+				}
+			}
 	}
 
 	// a friend drives it: the friend's own machine moves it
@@ -5723,35 +5906,67 @@ namespace
 		IVehicleIteratorPtr pVehicles = g_pGame->GetIGameFramework()->GetIVehicleSystem()->CreateVehicleIterator();
 		while (IVehicle* pVehicle = pVehicles->Next())
 		{
-			if (pVehicle->GetEntity()->IsHidden() || DrivenByFriend(pVehicle))
-				continue;
 			SVehSent& sent = s_vehSent[pVehicle->GetEntityId()];
+			if (pVehicle->GetEntity()->IsHidden() || DrivenByFriend(pVehicle))
+			{
+				sent.visible = false;
+				continue;
+			}
 			bool friendIn = false;
 			for (int i = 0, n = pVehicle->GetSeatCount(); i < n && !friendIn; ++i)
 				if (IVehicleSeat* pSeat = pVehicle->GetSeatById((TVehicleSeatId)(i + 1)))
 					if (IActor* pIn = g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pSeat->GetPassenger()))
 						friendIn = pIn->IsPlayer() && pIn != pHost;
-			if (now - sent.at < (friendIn ? 0.045f : 0.195f))
+			if (sent.visible && now >= sent.at && now - sent.at < (friendIn ? 0.095f : 0.195f))
 				continue;
 			CGameRules::CoopVehicleParams params;
 			bool moving = false;
 			if (!FillVehicleState(pVehicle, params, moving))
 				continue;
-			moving = moving || params.pos.GetDistance(sent.pos) > 0.05f;
-			// at rest, and the last state sent said so too
-			if (!moving && !sent.moving)
+			const bool changed = params.pos.GetSquaredDistance(sent.pos) > 0.05f * 0.05f
+				|| fabsf(params.rot.w * sent.rot.w + params.rot.v.Dot(sent.rot.v)) < 0.99999f;
+			moving = moving || changed;
+			const bool baseline = !sent.visible || now < sent.at || (!moving && sent.moving);
+			if (!moving && !baseline)
 				continue;
 			params.seq = ++sent.seq;
-			pRules->CoopSendVehicle(params, 0);
+			if (baseline)
+				SendVehiclePose(pRules, pVehicle->GetEntity(), params, 0);
+			else
+				pRules->CoopSendVehicle(params, 0);
 			sent.pos = params.pos;
 			sent.rot = params.rot;
 			sent.moving = moving;
+			sent.visible = true;
 			sent.at = now;
 			if (++s_vehSentTotal % 500 == 0)
 				CryLogAlways("[CoopAI] vehicle states sent: %u (%s at %u)", s_vehSentTotal, pVehicle->GetEntity()->GetName(), (unsigned)params.seq);
 			if (VehicleTraced(pVehicle->GetEntity()))
 				CryLogAlways("[CoopVeh>] %s seq=%u pos=(%.1f,%.1f,%.1f) v=%.1f", pVehicle->GetEntity()->GetName(), (unsigned)params.seq,
 					params.pos.x, params.pos.y, params.pos.z, params.vel.len());
+		}
+
+		static float s_vehHideTimer = 0.0f;
+		s_vehHideTimer += 0.05f;
+		if (s_vehHideTimer >= 2.0f)
+		{
+			s_vehHideTimer = 0.0f;
+			IVehicleIteratorPtr pAllVeh = g_pGame->GetIGameFramework()->GetIVehicleSystem()->CreateVehicleIterator();
+			while (IVehicle* pVehicle = pAllVeh->Next())
+			{
+				IEntity* pEnt = pVehicle->GetEntity();
+				const Vec3 vpos = pEnt->GetWorldPos();
+				bool nearRemote = false;
+				IActorIteratorPtr pPlIt = g_pGame->GetIGameFramework()->GetIActorSystem()->CreateActorIterator();
+				while (IActor* pPl = pPlIt->Next())
+					if (pPl->IsPlayer() && pPl != pHost && (pPl->GetEntity()->GetWorldPos() - vpos).GetLengthSquared() < 300.0f * 300.0f)
+					{
+						nearRemote = true;
+						break;
+					}
+				if (nearRemote)
+					pRules->CoopSendSync(eSync_Hide, pEnt->IsHidden() ? 1 : 0, pEnt->GetId(), pEnt->GetName(), "", 0, 0.0f, 0);
+			}
 		}
 	}
 
@@ -5761,16 +5976,18 @@ namespace
 		CGameRules* pRules = g_pGame->GetGameRules();
 		if (!pRules)
 			return;
+		// Both this reset and the initial poses use the ordered sync RMI.
+		pRules->CoopSendSync(eSync_VehicleReset, 0, 0, "", "", s_vehGeneration, 0.0f, channelId);
 		int n = 0;
 		IVehicleIteratorPtr pVehicles = g_pGame->GetIGameFramework()->GetIVehicleSystem()->CreateVehicleIterator();
 		while (IVehicle* pVehicle = pVehicles->Next())
 		{
 			CGameRules::CoopVehicleParams params;
 			bool moving = false;
-			if (!DrivenByFriend(pVehicle) && FillVehicleState(pVehicle, params, moving))
+			if (!pVehicle->GetEntity()->IsHidden() && !DrivenByFriend(pVehicle) && FillVehicleState(pVehicle, params, moving))
 			{
 				params.seq = ++s_vehSent[pVehicle->GetEntityId()].seq;
-				pRules->CoopSendVehicle(params, channelId);
+				SendVehiclePose(pRules, pVehicle->GetEntity(), params, channelId);
 				++n;
 			}
 		}
@@ -5788,7 +6005,9 @@ namespace
 	// +0x120 and the flag at +0x140 of the part, build 6156)
 	struct STurretRx { Quat rot; float at; EntityId from; STurretRx(): at(-100.0f), from(0) { rot.SetIdentity(); } };
 	std::map<uint64, STurretRx> s_turretRx;    // (vehicle id << 8 | part) -> the last turn received
+	
 	struct STurretTx { Quat rot; float at; STurretTx(): at(-100.0f) { rot.SetIdentity(); } };
+	std::map<uint64, STurretTx> s_aiTurretTx; 
 	STurretTx s_turretTx[64];                  // the last turn sent, per part of the local player's vehicle
 	EntityId s_turretTxVehicle = 0;
 	float s_turretTxAt = 0.0f, s_turretLogAt = 0.0f;
@@ -5829,6 +6048,7 @@ namespace
 
 	void ResetTurretSync()
 	{
+		s_aiTurretTx.clear();
 		s_turretRx.clear();
 		s_turretTxVehicle = 0;
 		for (int i = 0; i < 64; ++i)
@@ -5983,6 +6203,8 @@ namespace
 				IVehicleIteratorPtr vehicles = pVehicles->CreateVehicleIterator();
 				while (IVehicle* vehicle = vehicles->Next())
 				{
+					if (vehicle->GetEntity()->IsHidden() || vehicle->IsDestroyed())
+						continue;
 					for (int part = 0; part < min(vehicle->GetPartCount(), 255); ++part)
 					{
 						IVehiclePart* turret = vehicle->GetPart((unsigned int)part);
@@ -5991,19 +6213,19 @@ namespace
 						if (!gunner || gunner->IsPlayer() || gunner->GetHealth() <= 0) continue;
 						const Quat rotation = Quat(Matrix33(turret->GetLocalTM(true))).GetNormalized();
 						if (!rotation.IsValid()) continue;
+
+						const uint64 key = ((uint64)vehicle->GetEntityId() << 8) | (uint64)part;
+						STurretTx& prev = s_aiTurretTx[key];
+						const float dot = fabsf(rotation.v.Dot(prev.rot.v) + rotation.w * prev.rot.w);
+						if (dot > 0.99996f && now >= prev.at && (now - prev.at) < 2.0f)
+							continue;
+						prev.rot = rotation;
+						prev.at = now;
+
 						CGameRules::CoopTurretParams params;
 						params.id = vehicle->GetEntityId();
 						params.part1 = (uint8)part;
 						params.rot1 = rotation;
-						static float turretDetailAt = 0.0f;
-						if (now >= turretDetailAt)
-						{
-							float yaw = 0.0f, pitch = 0.0f;
-							PartAngles(turret->GetLocalTM(true), yaw, pitch);
-							CryLogAlways("[CoopDiag] turret server vehicle=%s id=%u part=%d gunner=%s angle=%.1f,%.1f",
-								vehicle->GetEntity()->GetName(), vehicle->GetEntityId(), part, gunner->GetEntity()->GetName(), yaw, pitch);
-							turretDetailAt = now + 5.0f;
-						}
 						pRules->CoopSendTurret(params, 0);
 						++sentParts;
 					}
@@ -6771,6 +6993,86 @@ namespace
 	std::map<EntityId, int> s_aiStateMirror; // client
 	std::map<string, int> s_aiStateByName;   // client: the last state for a name (one not here yet, a twin)
 	float s_aiStateTimer = 0.0f;
+	std::map<EntityId, Vec3> s_corpseSent;
+	struct SCorpsePosition { string name; Vec3 pos; float until; };
+	std::map<EntityId, SCorpsePosition> s_pendingCorpses;
+
+	void SendCorpsePosition(CGameRules* pRules, IActor* pActor, int channelId)
+	{
+		IEntity* pEntity = pActor->GetEntity();
+		IPhysicalEntity* pPhys = pEntity->GetPhysics();
+		pe_status_pos status;
+		if (pEntity->IsHidden() || pActor->GetLinkedVehicle() || !pPhys || pPhys->GetType() != PE_ARTICULATED
+			|| !pPhys->GetStatus(&status) || !status.pos.IsValid())
+			return;
+		if (!channelId)
+		{
+			pe_status_awake awake;
+			if (pPhys->GetStatus(&awake))
+				return;
+			std::map<EntityId, Vec3>::const_iterator previous = s_corpseSent.find(pEntity->GetId());
+			if (previous != s_corpseSent.end() && (status.pos - previous->second).len2() < 0.25f * 0.25f)
+				return;
+			s_corpseSent[pEntity->GetId()] = status.pos;
+		}
+		string pos;
+		pos.Format("%.7g %.7g %.7g", status.pos.x, status.pos.y, status.pos.z);
+		pRules->CoopSendSync(eSync_CorpsePosition, 0, pEntity->GetId(), pEntity->GetName(), pos.c_str(), 0, 0.0f, channelId);
+	}
+
+	void ApplyCorpsePositions()
+	{
+		IActorSystem* pActors = g_pGame->GetIGameFramework()->GetIActorSystem();
+		const float now = gEnv->pTimer->GetAsyncCurTime();
+		for (std::map<EntityId, SCorpsePosition>::iterator it = s_pendingCorpses.begin(); it != s_pendingCorpses.end(); )
+		{
+			const SCorpsePosition& state = it->second;
+			IActor* pActor = pActors->GetActor(it->first);
+			if (now >= state.until || (pActor && (pActor->IsPlayer() || state.name != pActor->GetEntity()->GetName())))
+			{
+				s_pendingCorpses.erase(it++);
+				continue;
+			}
+			// Health and the seat exit may be applied after this message.
+			if (!pActor || pActor->GetHealth() > 0 || pActor->GetLinkedVehicle()
+				|| pActor->GetEntity()->IsHidden() || pActor->GetEntity()->GetParent())
+			{
+				++it;
+				continue;
+			}
+			IEntity* pEntity = pActor->GetEntity();
+			IPhysicalEntity* pPhys = pEntity->GetPhysics();
+			if (!pPhys || pPhys->GetType() != PE_ARTICULATED)
+			{
+				static_cast<CActor*>(pActor)->RagDollize(false);
+				pPhys = pEntity->GetPhysics();
+			}
+			pe_status_pos status;
+			if (!pPhys || pPhys->GetType() != PE_ARTICULATED || !pPhys->GetStatus(&status))
+			{
+				++it;
+				continue;
+			}
+			const float error = state.pos.GetDistance(status.pos);
+			if (error > 0.5f)
+			{
+				pe_params_pos place;
+				place.pos = state.pos;
+				if (!pPhys->SetParams(&place))
+				{
+					++it;
+					continue;
+				}
+				pe_action_awake wake;
+				wake.bAwake = 1;
+				pPhys->Action(&wake);
+				CoopAI::Trace("CORPSE< %s corrected by %.2f m", pEntity->GetName(), error);
+			}
+			if (pEntity->GetWorldPos().GetDistance(state.pos) > 0.5f)
+				pEntity->SetPos(state.pos, ENTITY_XFORM_PHYSICS_STEP);
+			s_pendingCorpses.erase(it++);
+		}
+	}
 
 	// testing: env COOP_TEST_OLD_NAMES=1 = the first entity of a name for what
 	// the server names, dead or alive (as before 2026-11-03)
@@ -7170,6 +7472,7 @@ namespace
 	void ResetSync()
 	{
 		s_serverHidden.clear();
+		s_vehicleVisibilityDirty.clear();
 		s_suitHistory.clear();
 		s_seatWant.clear();
 		s_playerSeatSent.clear();
@@ -7181,8 +7484,10 @@ namespace
 		s_cutsceneHidden.clear();
 		s_hideState.clear();
 		s_hideBase.clear();
+		s_vehGeneration = 0;
 		s_vehSent.clear();
-		s_vehMirror.clear();
+		s_vehMirrorTimer = 0.0f;
+		ResetVehicleMirror();
 		ResetTurretSync();
 		s_radarHistory.clear();
 		s_radarTempSent.clear();
@@ -7190,6 +7495,8 @@ namespace
 		s_aiStateSent.clear();
 		s_aiStateMirror.clear();
 		s_aiStateByName.clear();
+		s_corpseSent.clear();
+		s_pendingCorpses.clear();
 		s_progress.visible = false;
 	}
 
@@ -7753,6 +8060,12 @@ namespace
 	void UpdateKillWatch(float frameTime)
 	{
 		UpdateVehicleMirror(frameTime);
+		if (!gEnv->bServer)
+		{
+			ReapplyVehicleVisibility();
+			if (!s_pendingVehiclePoses.empty() && s_levelReadyClient)
+				ApplyVehiclePoses();
+		}
 		UpdateTurretSync(frameTime);
 		UpdateDebugVisit(frameTime);
 		UpdateDebugFlow(frameTime);
@@ -8022,6 +8335,8 @@ namespace
 
 	void UpdateAIStateSync(float frameTime)
 	{
+		if (!gEnv->bServer && !s_pendingCorpses.empty() && s_levelReadyClient)
+			ApplyCorpsePositions();
 		if (!gEnv->bServer || !gEnv->bMultiplayer || !CoopAI::IsCoopSession())
 			return;
 		s_aiStateTimer += frameTime;
@@ -8038,8 +8353,14 @@ namespace
 		IActorIteratorPtr pIt = pFramework->GetIActorSystem()->CreateActorIterator();
 		while (IActor* pActor = pIt->Next())
 		{
-			if (pActor->IsPlayer() || pActor->GetHealth() <= 0)
+			if (pActor->IsPlayer())
 				continue;
+			if (pActor->GetHealth() <= 0)
+			{
+				SendCorpsePosition(pRules, pActor, 0);
+				continue;
+			}
+			s_corpseSent.erase(pActor->GetEntityId());
 			IEntity* pEntity = pActor->GetEntity();
 			IAIObject* pAI = pEntity->GetAI();
 			if (!pAI)
@@ -8263,6 +8584,7 @@ namespace
 		// (the things a hand moved, who holds what)
 		if (props)
 			CoopProps::SendHistory(channelId);
+		pRules->CoopSendSync(eSync_CorpsePosition, 1, 0, "", "", 0, 0.0f, channelId);
 		for (size_t i = 0; i < s_radarHistory.size(); ++i)
 		{
 			const SSyncMsg& m = s_radarHistory[i];
@@ -8352,6 +8674,10 @@ namespace
 		CryLogAlways("[CoopSync] sent %d hidden/shown entity states (%d more not as in the level file, %d more vehicles) to channel %d", hides, loaded,
 			vehicles, channelId);
 		SendVehicleStates(channelId);
+		IActorIteratorPtr pActors = g_pGame->GetIGameFramework()->GetIActorSystem()->CreateActorIterator();
+		while (IActor* pActor = pActors->Next())
+			if (!pActor->IsPlayer() && pActor->GetHealth() <= 0)
+				SendCorpsePosition(pRules, pActor, channelId);
 		CryLogAlways("[CoopSync] sent %d map markers and %d running cutscenes to channel %d",
 			(int)s_radarHistory.size(), (int)s_seqServer.size(), channelId);
 	}
@@ -8520,6 +8846,13 @@ IEntity* CoopAI::MirrorEntity(EntityId id, const char* name, int alive)
 		}
 	}
 	return pChosen;
+}
+
+IActor* CoopAI::MirrorAIActor(EntityId id, const char* name)
+{
+	IEntity* pEntity = MirrorEntity(id, name, 1);
+	IActor* pActor = pEntity ? g_pGame->GetIGameFramework()->GetIActorSystem()->GetActor(pEntity->GetId()) : 0;
+	return pActor && !pActor->IsPlayer() && pActor->GetHealth() > 0 ? pActor : 0;
 }
 
 namespace
@@ -8862,11 +9195,15 @@ static void PlaceVehicle(IEntity* pEntity, IPhysicalEntity* pPhys, const Vec3& p
 	pEntity->SetWorldTM(Matrix34::Create(Vec3(1.0f, 1.0f, 1.0f), rot, pos));
 }
 
-void CoopAI::OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& rot, const Vec3& vel, const Vec3& w)
+void CoopAI::OnVehicleState(uint32 id, uint16 generation, uint16 seq, const Vec3& pos, const Quat& rot, const Vec3& vel, const Vec3& w, bool baseline)
 {
-	if (gEnv->bServer || !g_pGame)
+	if (gEnv->bServer || !g_pGame || generation != s_vehGeneration || !pos.IsValid() || !rot.IsValid() || !vel.IsValid() || !w.IsValid())
 		return;
-	IVehicle* pVehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(id);
+	// Wait for the named baseline before accepting any unreliable updates.
+	const std::map<EntityId, EntityId>::const_iterator local = s_vehLocalIds.find(id);
+	if (local == s_vehLocalIds.end())
+		return;
+	IVehicle* pVehicle = g_pGame->GetIGameFramework()->GetIVehicleSystem()->GetVehicle(local->second);
 	if (!pVehicle)
 		return;
 	IEntity* pEntity = pVehicle->GetEntity();
@@ -8874,7 +9211,7 @@ void CoopAI::OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& 
 	IActor* pLocal = g_pGame->GetIGameFramework()->GetClientActor();
 	if (pLocal && pVehicle->GetDriver() == pLocal)
 		return;
-	SVehMirror& m = s_vehMirror[id];
+	SVehMirror& m = s_vehMirror[pEntity->GetId()];
 	// the AI companion rides in it (at its gun, or along): its copy is where
 	// the host's car is from the first state on. Its game's copy of a car the
 	// host drove stayed back or crept after it, and the companion aimed the
@@ -8898,7 +9235,7 @@ void CoopAI::OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& 
 	const float now = gEnv->pTimer->GetCurrTime();
 	const bool older = m.have && (int16)(seq - m.seq) <= 0;
 	const uint16 back = (uint16)(m.seq - seq);
-	if (older && (back <= 64 || now - m.at < 1.0f))
+	if (older && (back <= 64 || (now >= m.at && now - m.at < 3.0f)))
 	{
 		++m.refused;
 		if (back > 64 && now - m.refusedAt > 1.0f)
@@ -8915,22 +9252,14 @@ void CoopAI::OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& 
 	m.at = now;
 	const Vec3 here = pEntity->GetWorldPos();
 	const float off = here.GetDistance(pos);
+	const Quat hereRot = pEntity->GetWorldRotation();
+	const float rotMatch = fabsf(rot.w * hereRot.w + rot.v.Dot(hereRot.v));
 	IPhysicalEntity* pPhys = pEntity->GetPhysics();
+	const bool initialPose = baseline || !m.have;
 	if (!m.active)
 	{
-		// the engine moves the copy when it follows the server's. A copy
-		// that stays far off while the vehicle moves is moved from here on;
-		// one far off at rest when a friend joins is put in place once
-		if (!m.have)
-		{
-			m.stuck = 0;
-			if (off > 3.0f && vel.len2() < 0.04f)
-			{
-				PlaceVehicle(pEntity, pPhys, pos, rot);
-				CryLogAlways("[CoopAI] vehicle %s put where the server has it (%.0f m off)", pEntity->GetName(), off);
-			}
-		}
-		else if (off > 3.0f && here.GetDistance(m.local) < 0.1f * max(pos.GetDistance(m.server), 0.5f))
+		// Take over movement when this copy stays far off and barely moves.
+		if (!initialPose && off > 3.0f && here.GetDistance(m.local) < 0.1f * max(pos.GetDistance(m.server), 0.5f))
 			++m.stuck;
 		else
 			m.stuck = 0;
@@ -8940,20 +9269,18 @@ void CoopAI::OnVehicleState(uint32 id, uint16 seq, const Vec3& pos, const Quat& 
 			CryLogAlways("[CoopAI] vehicle %s is moved by the server's state (%.0f m off)", pEntity->GetName(), off);
 		}
 	}
-	if (m.active)
+	if ((initialPose || m.active) && (off > 0.3f || rotMatch < 0.999f))
 	{
-		// (not for a turn alone: placed so 20 times a second, a car a script
-		// turned on the spot, the companion's gun fired 54 bursts without a
-		// hit, 6 hits without it; the autotester's companion-gunner-turret-seen)
-		if (off > 0.3f)
-			PlaceVehicle(pEntity, pPhys, pos, rot);
-		if (pPhys)
-		{
-			pe_action_set_velocity velocity;
-			velocity.v = vel;
-			velocity.w = w;
-			pPhys->Action(&velocity);
-		}
+		PlaceVehicle(pEntity, pPhys, pos, rot);
+		if (initialPose && off > 3.0f)
+			CryLogAlways("[CoopAI] vehicle %s put where the server has it (%.0f m off)", pEntity->GetName(), off);
+	}
+	if ((m.active || baseline) && pPhys)
+	{
+		pe_action_set_velocity velocity;
+		velocity.v = vel;
+		velocity.w = w;
+		pPhys->Action(&velocity);
 	}
 	m.server = pos;
 	m.local = pEntity->GetWorldPos();
@@ -9282,6 +9609,49 @@ void CoopAI::OnSyncMirror(int kind, int op, uint32 entity, const char* name, con
 				pEntity->GetName(), entity, pEntity->GetId(), op, (int)wasHidden, (int)pEntity->IsHidden());
 		return;
 	}
+	if (kind == eSync_VehiclePose && !gEnv->bServer)
+	{
+		if (op != s_vehGeneration)
+			return;
+		SPendingVehiclePose pending;
+		CGameRules::CoopVehicleParams& p = pending.state;
+		if (entity && name && *name && text && sscanf(text, "%f %f %f %f %f %f %f %f %f %f %f %f %f",
+			&p.pos.x, &p.pos.y, &p.pos.z, &p.rot.w, &p.rot.v.x, &p.rot.v.y, &p.rot.v.z,
+			&p.vel.x, &p.vel.y, &p.vel.z, &p.w.x, &p.w.y, &p.w.z) == 13)
+		{
+			p.generation = (uint16)op;
+			p.seq = (uint16)type;
+			pending.name = name;
+			pending.until = gEnv->pTimer->GetAsyncCurTime() + 10.0f;
+			s_pendingVehiclePoses[entity] = pending;
+		}
+		return;
+	}
+	if (kind == eSync_VehicleReset && !gEnv->bServer)
+	{
+		if (s_vehGeneration != (uint16)type)
+		{
+			s_vehGeneration = (uint16)type;
+			ResetVehicleMirror();
+			CryLogAlways("[CoopAI] vehicle mirror reset for generation %u", (unsigned)s_vehGeneration);
+		}
+		return;
+	}
+	if (kind == eSync_CorpsePosition && !gEnv->bServer)
+	{
+		if (op == 1)
+		{
+			s_pendingCorpses.clear();
+			return;
+		}
+		Vec3 pos;
+		if (entity && name && *name && text && sscanf(text, "%f %f %f", &pos.x, &pos.y, &pos.z) == 3 && pos.IsValid())
+		{
+			SCorpsePosition state = { name, pos, gEnv->pTimer->GetAsyncCurTime() + 10.0f };
+			s_pendingCorpses[entity] = state;
+		}
+		return;
+	}
 	if (kind == eSync_TimeOfDay && !gEnv->bServer)
 	{
 		ITimeOfDay* pTOD = gEnv->p3DEngine->GetTimeOfDay();
@@ -9363,7 +9733,7 @@ void CoopAI::OnAIShot(EntityId shooterId, IEntity* pWeapon, bool mounted, const 
 	// automatic fire: at most 12 shots a second per soldier go out
 	const float now = gEnv->pTimer->GetCurrTime();
 	float& last = s_lastShotSent[shooterId];
-	if (now - last < 0.08f)
+	if (now >= last && now - last < 0.08f)
 		return;
 	last = now;
 	static int s_sent = 0;
@@ -9375,7 +9745,7 @@ void CoopAI::OnAIShot(EntityId shooterId, IEntity* pWeapon, bool mounted, const 
 		CryLogAlways("[CoopDiag] shot server count=%d shooter=%u name=%s weapon=%s mounted=%d",
 			s_sent, shooterId, pShooter->GetEntity()->GetName(), pWeapon->GetClass()->GetName(), (int)mounted);
 	if (CGameRules* pRules = g_pGame->GetGameRules())
-		pRules->CoopSendShot(shooterId, pWeapon->GetClass()->GetName(), pos, dir,
+		pRules->CoopSendShot(*pShooter->GetEntity(), pWeapon->GetClass()->GetName(), pos, dir,
 			mounted ? pWeapon->GetId() : 0, mounted ? pWeapon->GetName() : 0);
 }
 
@@ -9465,7 +9835,7 @@ namespace
 {
 	// client: a mounted gun (vehicle weapon, emplacement) fired on the server:
 	// the same gun fires here (muzzle flash, sound, tracer, bullet impacts)
-	void MirrorMountedShot(EntityId shooterId, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
+	void MirrorMountedShot(const char* shooterName, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
 	{
 		static int s_received = 0;
 		const bool log = ++s_received <= 10 || (s_received % 200) == 0;
@@ -9482,25 +9852,22 @@ namespace
 		}
 		pWeapon->NetShootEx(pos, dir, Vec3(0, 0, 0), pos + dir * 200.0f, 1.0f, 0);
 		if (log)
-		{
-			IEntity* pShooter = gEnv->pEntitySystem->GetEntity(shooterId);
-			CoopAI::Trace("SHOT< #%d mounted %s fired by %s (id %u -> %u)", s_received, mountedName, pShooter ? pShooter->GetName() : "?",
+			CoopAI::Trace("SHOT< #%d mounted %s fired by %s (id %u -> %u)", s_received, mountedName, shooterName,
 				mountedId, pEntity->GetId());
-		}
 	}
 }
 
-void CoopAI::OnShotMirror(EntityId shooterId, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
+void CoopAI::OnShotMirror(EntityId shooterId, const char* shooterName, const char* weaponClass, const Vec3& pos, const Vec3& dir, EntityId mountedId, const char* mountedName)
 {
 	if (gEnv->bServer || !weaponClass || !weaponClass[0])
 		return;
 	if (mountedName && mountedName[0])
 	{
-		MirrorMountedShot(shooterId, weaponClass, pos, dir, mountedId, mountedName);
+		MirrorMountedShot(shooterName, weaponClass, pos, dir, mountedId, mountedName);
 		return;
 	}
 	IGameFramework* pFramework = g_pGame->GetIGameFramework();
-	CActor* pActor = static_cast<CActor*>(pFramework->GetIActorSystem()->GetActor(shooterId));
+	CActor* pActor = static_cast<CActor*>(MirrorAIActor(shooterId, shooterName));
 	static int s_received = 0;
 	if (++s_received <= 20 || (s_received % 100) == 0)
 		Trace("SHOT< #%d from %u (%s) %s hp=%d", s_received, shooterId, pActor ? pActor->GetEntity()->GetName() : "no actor", weaponClass, pActor ? pActor->GetHealth() : -1);
@@ -9510,12 +9877,13 @@ void CoopAI::OnShotMirror(EntityId shooterId, const char* weaponClass, const Vec
 			s_received, shooterId, pActor ? pActor->GetEntity()->GetName() : "?", weaponClass,
 			pActor ? 1 : 0, pActor && pActor->GetInventory() ? 1 : 0);
 	const bool log = s_received <= 10;
-	if (!pActor || pActor->GetHealth() <= 0 || !pActor->GetInventory())
+	if (!pActor || !pActor->GetInventory())
 	{
 		if (log)
 			Trace("SHOT mirror: %s: no actor/dead/no inventory (inventory=%d)", weaponClass, pActor && pActor->GetInventory() ? 1 : 0);
 		return;
 	}
+	const EntityId localShooterId = pActor->GetEntityId();
 	IEntityClass* pClass = gEnv->pEntitySystem->GetClassRegistry()->FindClass(weaponClass);
 	if (!pClass)
 	{
@@ -9550,11 +9918,11 @@ void CoopAI::OnShotMirror(EntityId shooterId, const char* weaponClass, const Vec
 			return;
 		}
 		const EntityId localItemId = pItemEntity->GetId();
-		pNew->PickUp(shooterId, false, true, false);
+		pNew->PickUp(localShooterId, false, true, false);
 		// A rejected pickup leaves the client-only weapon in the world.
-		if (pNew->GetOwnerId() != shooterId || pActor->GetInventory()->GetItemByClass(pClass) != localItemId)
+		if (pNew->GetOwnerId() != localShooterId || pActor->GetInventory()->GetItemByClass(pClass) != localItemId)
 		{
-			Trace("SHOT mirror: local pickup rejected for actor %u, item %u (%s)", shooterId, localItemId, weaponClass);
+			Trace("SHOT mirror: local pickup rejected for actor %u, item %u (%s)", localShooterId, localItemId, weaponClass);
 			gEnv->pEntitySystem->RemoveEntity(localItemId);
 			return;
 		}
@@ -9582,7 +9950,7 @@ void CoopAI::OnShotMirror(EntityId shooterId, const char* weaponClass, const Vec
 	pWeapon->NetShootEx(pos, dir, Vec3(0, 0, 0), pos + dir * 200.0f, 1.0f, 0);
 	if (s_received <= 20 || s_received % 100 == 0)
 		CryLogAlways("[CoopDiag] shot applied shooter=%u weapon=%s item=%u current=%u hidden=%d",
-			shooterId, weaponClass, itemId, pActor->GetCurrentItemId(), (int)pItem->GetEntity()->IsHidden());
+			localShooterId, weaponClass, itemId, pActor->GetCurrentItemId(), (int)pItem->GetEntity()->IsHidden());
 	if (log)
 		Trace("SHOT mirror: %s fired %s (current=%u selected=%d hidden=%d)", pActor->GetEntity()->GetName(), weaponClass,
 			pActor->GetCurrentItemId(), (int)pItem->IsSelected(), (int)pItem->GetEntity()->IsHidden());
@@ -9671,7 +10039,7 @@ namespace
 
 void CoopAI::OnFlowMirror(const char* type, uint32 key, uint32 node, uint32 port, uint32 entity, const char* values)
 {
-	if (gEnv->bServer || !gEnv->pFlowSystem || !type || !type[0])
+	if (gEnv->bServer || !gEnv->pFlowSystem || !type || !type[0] || IsLocalVisorImageEffect(type))
 		return;
 	CoopAI::Trace("FLOW< %s node=%u port=%u entity=%u values=%s", type, node, port, entity, values ? values : "");
 	static int s_logged = 0;

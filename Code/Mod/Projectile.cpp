@@ -31,6 +31,13 @@ History:
 
 #include "HUD/HUD.h"
 
+struct CProjectile::SFragmentSoundBudget
+{
+	// One-shots can outlive their projectiles. Cap all starts for this blast,
+	// including virtual events, so those sounds cannot overlap past the limit.
+	int remaining = 4;
+};
+
 //------------------------------------------------------------------------
 CProjectile::CProjectile()
 : m_whizSoundId(INVALID_SOUNDID),
@@ -387,7 +394,7 @@ void CProjectile::Update(SEntityUpdateContext &ctx, int updateSlot)
 	// поднята в банке физики (Tools\fmod\rebuild_bullet_impacts.py --whiz-range).
 	// CXP coop: звук слышит только игрок этого компьютера - по своей камере. Дозвуковые пули
 	// (пистолет, дробь) и осколки гранат - как в ванили, 4.7 м.
-	if(m_pAmmoParams->pWhiz)
+	if (m_pAmmoParams->pWhiz && CanPlayFragmentSound())
 	{
 		if (m_whizSoundId == INVALID_SOUNDID)
 		{
@@ -412,7 +419,7 @@ void CProjectile::Update(SEntityUpdateContext &ctx, int updateSlot)
 					{
 						const Vec3 closest = line.start + (line.end - line.start) * t;
 						WhizSound(true, closest, (pos-m_last).GetNormalized());
-						if (g_pGameCVars->g_cxpWhizDebug)
+						if (g_pGameCVars->g_cxpWhizDebug && m_whizSoundId != INVALID_SOUNDID)
 							CryLogAlways("[CXP] whiz %s %.0f m/s %.1f m%s", GetEntity()->GetClass()->GetName(),
 								speed, cry_sqrtf(distanceSq), supersonic ? " crack" : "");
 					}
@@ -1428,6 +1435,8 @@ int CProjectile::LaunchFragments(const SCXPFragBlast &blast)
 	}
 	int spawned = 0;
 	int visible = 0;
+	const auto fragmentSounds = gEnv->bClient && gEnv->pSoundSystem
+		? std::make_shared<SFragmentSoundBudget>() : nullptr;
 
 	for (int i = firstFragment; i < count + coreCount; ++i)
 	{
@@ -1461,6 +1470,7 @@ int CProjectile::LaunchFragments(const SCXPFragBlast &blast)
 		// Оружие и режим огня - как у гранаты: скриптам попадания нужно оружие.
 		pFragment->SetParams(blast.ownerId, 0, blast.weaponId, blast.fmId, isCore ? pFragments->coreDamage : pFragments->damage, hitTypeId);
 		pFragment->SetFragmentParams(isCore ? pFragments->coreDropPerMeter : pFragments->damageDropPerMeter, pFragments->damageDropMinDistance, blast.visualOnly);
+		pFragment->m_fragmentSounds = fragmentSounds;
 
 		// SetParams велит пуле не сталкиваться с хозяином (чтобы стрелок не попадал
 		// сам в себя). Осколок должен задевать и бросившего - снимаем это исключение.
@@ -1574,16 +1584,29 @@ void CProjectile::TrailSound(bool enable, const Vec3 &dir)
 }
 
 //------------------------------------------------------------------------
+bool CProjectile::CanPlayFragmentSound() const
+{
+	return !IsFragment() || (m_fragmentSounds && m_fragmentSounds->remaining > 0);
+}
+
+void CProjectile::CountFragmentSound()
+{
+	if (m_fragmentSounds)
+		--m_fragmentSounds->remaining;
+}
+
+//------------------------------------------------------------------------
 void CProjectile::WhizSound(bool enable, const Vec3 &pos, const Vec3 &dir)
 {
 	if (enable)
 	{
-		if (!m_pAmmoParams->pWhiz || !gEnv->pSoundSystem)
+		if (!m_pAmmoParams->pWhiz || !gEnv->pSoundSystem || !CanPlayFragmentSound())
 			return;
 
 		ISound *pSound=gEnv->pSoundSystem->CreateSound(m_pAmmoParams->pWhiz->sound, FLAG_SOUND_DEFAULT_3D|FLAG_SOUND_SELFMOVING);
 		if (pSound)
 		{
+			CountFragmentSound();
 			m_whizSoundId = pSound->GetId();
 
 			pSound->SetSemantic(eSoundSemantic_Projectile);
@@ -1608,14 +1631,13 @@ void CProjectile::WhizSound(bool enable, const Vec3 &pos, const Vec3 &dir)
 //------------------------------------------------------------------------
 void CProjectile::RicochetSound(const Vec3 &pos, const Vec3 &dir)
 {
-	if (!m_pAmmoParams->pRicochet || !gEnv->pSoundSystem)
+	if (!m_pAmmoParams->pRicochet || !gEnv->pSoundSystem || !CanPlayFragmentSound())
 		return;
 
 	ISound *pSound=gEnv->pSoundSystem->CreateSound(m_pAmmoParams->pRicochet->sound, FLAG_SOUND_DEFAULT_3D|FLAG_SOUND_SELFMOVING);
 	if (pSound)
 	{
-		pSound->GetId();
-
+		CountFragmentSound();
 		pSound->SetSemantic(eSoundSemantic_Projectile);
 		pSound->SetPosition(pos);
 		pSound->SetDirection(dir*m_pAmmoParams->pRicochet->speed);
@@ -1897,6 +1919,9 @@ void CProjectile::EndScaledEffect(const SScaledEffectParams* pScaledEffect)
 //------------------------------------------------------------------------
 void CProjectile::Ricochet(EventPhysCollision *pCollision)
 {
+	if (!m_pAmmoParams->pRicochet || !CanPlayFragmentSound())
+		return;
+
 	IActor *pActor = g_pGame->GetIGameFramework()->GetClientActor();
 	if (!pActor)
 		return;

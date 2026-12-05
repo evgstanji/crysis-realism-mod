@@ -60,6 +60,9 @@ namespace CXPAIFear
 	bool ApplyAreaFire(IEntity *pShooter, const Vec3 &fireTarget, Vec3 &outTarget);
 	// CXP_AI_7: вблизи (g_cxpAICloseAim) солдат целит прямо в корпус видимой цели, без промаха Crytek в метрах
 	bool ApplyCloseAim(IEntity *pShooter, Vec3 &outTarget);
+	// A held sniper shot uses the visible target. ZERO means hold fire.
+	bool GetSniperAim(IEntity *pShooter, Vec3 &outTarget, EntityId &outTargetId);
+	void LogSniperHold(IEntity *pShooter, const char *reason);
 
 	// Каждый кадр (сервер): укрытие от страха (сигналы), числа над солдатами при g_cxpAIFearDebug 1,
 	// уборка удалённых сущностей.

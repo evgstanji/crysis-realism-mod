@@ -81,6 +81,7 @@ CScriptBind_Actor::CScriptBind_Actor(ISystem *pSystem)
 	SCRIPT_REG_TEMPLFUNC(GetExtensionParams,"extension,params");
 
 	SCRIPT_REG_TEMPLFUNC(SetInventoryAmmo, "ammo, amount");
+	SCRIPT_REG_TEMPLFUNC(CoopEquipDefense, "bullets, fresh");
 	SCRIPT_REG_TEMPLFUNC(AddInventoryAmmo, "ammo, amount");
 	SCRIPT_REG_TEMPLFUNC(GetInventoryAmmo, "ammo");
 
@@ -723,6 +724,43 @@ int CScriptBind_Actor::GetExtensionParams(IFunctionHandler* pH, const char *exte
 }
 
 //------------------------------------------------------------------------
+int CScriptBind_Actor::CoopEquipDefense(IFunctionHandler *pH, int bullets, bool fresh)
+{
+	CActor* pActor = GetActor(pH);
+	if (!gEnv->bServer || !pActor || !pActor->IsPlayer() || !pActor->GetInventory())
+		return pH->EndFunction();
+
+	CoopAI::SInventory equipment;
+	equipment.items.push_back("Fists");
+	equipment.items.push_back("OffHand");
+	equipment.items.push_back("Binoculars");
+	equipment.items.push_back("NightVision");
+	equipment.items.push_back("Reflex");
+	equipment.items.push_back("AssaultScope");
+	equipment.items.push_back("SniperScope");
+	equipment.items.push_back("Silencer");
+	equipment.items.push_back("TacticalAttachment");
+	equipment.items.push_back("LAMRifleFlashLight");
+	if (!fresh)
+	{
+		CoopAI::GiveInventory(pActor, equipment, false);
+		return pH->EndFunction();
+	}
+	IInventory* pInventory = pActor->GetInventory();
+	IEntityClassRegistry* pClasses = gEnv->pEntitySystem->GetClassRegistry();
+	pInventory->SetAmmoCapacity(pClasses->FindClass("bullet"), bullets);
+	pInventory->SetAmmoCapacity(pClasses->FindClass("scargrenade"), 3);
+	equipment.current = "SCAR";
+	equipment.attached["SCAR"].push_back("SCARNormalAmmo");
+	equipment.attached["SCAR"].push_back("GrenadeShell");
+	equipment.attached["SCAR"].push_back("GrenadeLauncher");
+	equipment.attached["SCAR"].push_back("Reflex");
+	equipment.ammo.push_back(std::make_pair(string("bullet"), bullets));
+	equipment.ammo.push_back(std::make_pair(string("scargrenade"), 3));
+	CoopAI::GiveInventory(pActor, equipment, true);
+	return pH->EndFunction();
+}
+
 int CScriptBind_Actor::SetInventoryAmmo(IFunctionHandler *pH, const char *ammo, int amount)
 {
 	CActor * pActor = GetActor(pH);

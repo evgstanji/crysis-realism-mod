@@ -19,6 +19,7 @@ History:
 #endif
 
 
+#include <memory>
 #include <IGameObject.h>
 #include "IGameRulesSystem.h"
 #include "IItemSystem.h"
@@ -157,6 +158,14 @@ protected:
 	CWeapon *GetWeapon();
 
 	IEntitySoundProxy *GetSoundProxy();
+
+private:
+	struct SFragmentSoundBudget;
+	std::shared_ptr<SFragmentSoundBudget> m_fragmentSounds;
+	bool CanPlayFragmentSound() const;
+	void CountFragmentSound();
+
+protected:
 	template<typename T> T GetParam(const char *name, T &def)
 	{
 		T v(def);

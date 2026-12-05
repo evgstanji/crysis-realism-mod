@@ -4406,6 +4406,14 @@ bool CPlayer::SetAspectProfile(EEntityAspects aspect, uint8 profile )
 bool CPlayer::NetSerialize( TSerialize ser, EEntityAspects aspect, uint8 profile, int flags )
 {
 	CoopNetSerTrace(GetEntity(), (int)aspect, (int)profile, ser.IsReading());
+	if ((aspect == eEA_GameClientDynamic || aspect == eEA_GameServerDynamic) && CoopAI::IsDefenseSoldier(*GetEntity()))
+	{
+		// CoopAI mirrors Defense infantry movement itself. Keep the aspect
+		// layout constant from the first update, regardless of AI or suit state.
+		bool defenseSoldier = true;
+		ser.Value("defenseSoldier", defenseSoldier, 'bool');
+		return true;
+	}
 	if (CoopAI::DebugFlags() & 64)
 	{
 		int mark = 0x5A;

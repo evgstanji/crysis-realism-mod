@@ -14,6 +14,7 @@ History:
 #include "StdAfx.h"
 #include "Game.h"
 #include "GameCVars.h"
+#include "CoopAI.h"
 
 //#include <platform.h>
 #include "VehicleMovementStdWheeled.h"
@@ -1784,7 +1785,10 @@ void CVehicleMovementStdWheeled::Serialize(TSerialize ser, unsigned aspects)
 	if (ser.GetSerializationTarget() == eST_Network)
 	{
 		if (aspects&CNetworkMovementStdWheeled::CONTROLLED_ASPECT)
+		{
+			CoopNetSerTrace(m_pVehicle->GetEntity(), CNetworkMovementStdWheeled::CONTROLLED_ASPECT, 0, ser.IsReading());
 			m_netActionSync.Serialize(ser, aspects);
+		}
 	}
 	else 
 	{	

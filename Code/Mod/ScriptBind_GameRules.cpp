@@ -17,6 +17,8 @@ History:
 #include "Game.h"
 #include "GameCVars.h"
 #include "MPTutorial.h"
+#include <IAgent.h>
+#include <IVehicleSystem.h>
 
 //------------------------------------------------------------------------
 CScriptBind_GameRules::CScriptBind_GameRules(ISystem *pSystem, IGameFramework *pGameFramework)
@@ -165,6 +167,9 @@ void CScriptBind_GameRules::RegisterMethods()
 
 	SCRIPT_REG_TEMPLFUNC(TextMessage, "type, msg");
 	SCRIPT_REG_TEMPLFUNC(SendTextMessage, "type, msg");
+	SCRIPT_REG_TEMPLFUNC(CoopWakeDefenseUnit, "entityId, sightRange");
+	SCRIPT_REG_TEMPLFUNC(CoopParkDefenseVehicle, "entityId");
+	SCRIPT_REG_TEMPLFUNC(CoopDriveDefenseVehicle, "entityId, destination, speed");
 	SCRIPT_REG_TEMPLFUNC(SendChatMessage, "type, sourceId, targetId, msg");
 
 	SCRIPT_REG_TEMPLFUNC(ForbiddenAreaWarning, "active, timer, targetId");
@@ -1459,6 +1464,68 @@ int CScriptBind_GameRules::TextMessage(IFunctionHandler *pH, int type, const cha
 }
 
 //------------------------------------------------------------------------
+int CScriptBind_GameRules::CoopWakeDefenseUnit(IFunctionHandler *pH, ScriptHandle entityId, float sightRange)
+{
+	const EntityId id = EntityId(entityId.n);
+	IEntity* pEntity = gEnv->bServer ? gEnv->pEntitySystem->GetEntity(id) : 0;
+	IGameObject* pObject = pEntity ? m_pGameFW->GetGameObject(id) : 0;
+	if (!pObject)
+		return pH->EndFunction();
+
+	// Reinforcements may start behind the ridge, outside the host's update range.
+	pObject->SetAIActivation(eGOAIAM_Always);
+	pObject->SetAutoDisablePhysicsMode(eADPM_Never);
+	pObject->ForceUpdate(true);
+	pEntity->Activate(true);
+	if (IVehicle* pVehicle = m_pGameFW->GetIVehicleSystem()->GetVehicle(id))
+	{
+		pObject->SetUpdateSlotEnableCondition(pVehicle, IVehicle::eVUS_EnginePowered, eUEC_Always);
+		pObject->SetUpdateSlotEnableCondition(pVehicle, IVehicle::eVUS_PassengerIn, eUEC_Always);
+		if (IVehicleMovement* pMovement = pVehicle->GetMovement())
+		{
+			pMovement->EnableMovementProcessing(true);
+			if (pVehicle->GetDriver() && !pMovement->IsPowered())
+			{
+				SVehicleMovementEventParams params;
+				pMovement->OnEvent(IVehicleMovement::eVME_WarmUpEngine, params);
+			}
+		}
+	}
+	IAIActor* pAI = CastToIAIActorSafe(pEntity->GetAI());
+	if (pAI && sightRange > 0.0f)
+	{
+		AgentParameters params = pAI->GetParameters();
+		params.m_PerceptionParams.sightRange = sightRange;
+		pAI->SetParameters(params);
+		return pH->EndFunction(pAI->GetParameters().m_PerceptionParams.sightRange);
+	}
+	return pH->EndFunction();
+}
+
+int CScriptBind_GameRules::CoopParkDefenseVehicle(IFunctionHandler *pH, ScriptHandle entityId)
+{
+	IVehicle* pVehicle = gEnv->bServer ? m_pGameFW->GetIVehicleSystem()->GetVehicle(EntityId(entityId.n)) : 0;
+	if (pVehicle && (!pVehicle->GetDriver() || !pVehicle->GetDriver()->IsPlayer()))
+		if (IVehicleMovement* pMovement = pVehicle->GetMovement())
+			pMovement->StopEngine();
+	return pH->EndFunction();
+}
+
+int CScriptBind_GameRules::CoopDriveDefenseVehicle(IFunctionHandler *pH, ScriptHandle entityId, Vec3 destination, float speed)
+{
+	IVehicle* pVehicle = gEnv->bServer ? m_pGameFW->GetIVehicleSystem()->GetVehicle(EntityId(entityId.n)) : 0;
+	IActor* pDriver = pVehicle ? pVehicle->GetDriver() : 0;
+	if (pDriver && !pDriver->IsPlayer())
+		if (IVehicleMovement* pMovement = pVehicle->GetMovement())
+		{
+			CMovementRequest request;
+			request.SetMoveTarget(destination);
+			request.SetDesiredSpeed(speed);
+			pMovement->RequestMovement(request);
+		}
+	return pH->EndFunction();
+}
+
 int CScriptBind_GameRules::SendTextMessage(IFunctionHandler *pH, int type, const char *msg)
 {
 	CGameRules *pGameRules=GetGameRules(pH);

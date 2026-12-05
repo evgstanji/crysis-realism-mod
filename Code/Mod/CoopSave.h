@@ -77,8 +77,9 @@ namespace CoopSave
 	void DeleteCampaign(const char* id);
 	void SaveNow();                     // host
 	void LoadCheckpoint(bool previous); // host: the campaign he plays
-	// host: the campaign he plays has a checkpoint to go back to
 	bool HasCheckpoint();
+	bool LoadCheckpointAfterWipe();    // load locally only if the team can stay connected
+	EntityId RemotePlayerSpawnId();    // a free entity slot outside the campaign's saves
 	// in the game (no menu): the single player's save / load keys (F5, F9,
 	// F8 by default) save and load the co-op game; true: the key was taken
 	bool OnGameKey(const struct SInputEvent& event);

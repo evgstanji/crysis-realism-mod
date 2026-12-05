@@ -218,6 +218,9 @@ namespace
 	// a thing put somewhere (and given a speed; at rest: asleep there)
 	void Place(IEntity* pEntity, const Vec3& pos, const Quat& rot, const Vec3& v, const Vec3& w, bool rest)
 	{
+		if (!pEntity || !pos.IsValid() || pos.GetLengthSquared() > 1e8f)
+    		return;
+			
 		IPhysicalEntity* pPE = pEntity->GetPhysics();
 		Matrix34 tm = Matrix34::Create(Vec3(pEntity->GetScale()), rot, pos);
 		pEntity->SetWorldTM(tm, ENTITY_XFORM_USER);
@@ -597,7 +600,8 @@ namespace
 		std::map<EntityId, SBase>::const_iterator it = s_base.find(prop);
 		if (it == s_base.end())
 			return false;
-		return pEntity->GetWorldPos().GetSquaredDistance(it->second.pos) > 0.0025f || fabsf(pEntity->GetWorldRotation() | it->second.rot) < 0.9998f;
+		return pEntity->GetWorldPos().GetSquaredDistance(it->second.pos) > 0.25f
+    || fabsf(pEntity->GetWorldRotation() | it->second.rot) < 0.985f;
 	}
 
 	// a thing's place to one game or all: asleep where it lies, or flying on
@@ -993,7 +997,16 @@ void CoopProps::OnClientMessage(const CGameRules::CoopPropParams& p, bool state)
 		const Vec3 here = pEntity->GetWorldPos();
 		const float off = here.GetDistance(p.pos);
 		const float turn = fabsf(pEntity->GetWorldRotation() | p.rot);
-		if (rest || off > 0.3f || turn < 0.985f)
+		if (rest && off < 0.15f && turn > 0.995f)
+		{
+			if (IPhysicalEntity* pPE = pEntity->GetPhysics())
+			{
+				pe_action_awake aw;
+				aw.bAwake = 0;
+				pPE->Action(&aw);
+			}
+		}
+		else if (rest || off > 0.3f || turn < 0.985f)
 			Place(pEntity, p.pos, p.rot, p.v, p.w, rest);
 		else if (IPhysicalEntity* pPE = pEntity->GetPhysics())
 		{

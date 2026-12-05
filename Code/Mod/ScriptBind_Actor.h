@@ -77,6 +77,7 @@ public:
 	// these functions are multiplayer safe
 	// these should be called by the server to set ammo on the clients
 	virtual int SetInventoryAmmo(IFunctionHandler *pH, const char *ammo, int amount);
+	int CoopEquipDefense(IFunctionHandler *pH, int bullets, bool fresh);
 	virtual int AddInventoryAmmo(IFunctionHandler *pH, const char *ammo, int amount);
 	virtual int GetInventoryAmmo(IFunctionHandler *pH, const char *ammo);
 

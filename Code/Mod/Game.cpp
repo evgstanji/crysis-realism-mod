@@ -21,6 +21,7 @@
 #include "CoopRelay.h"
 #include "CoopSave.h"
 #include "CoopSound.h"
+#include "CXPVisor.h"
 #include "GameActions.h"
 #include "Menus/FlashMenuObject.h"
 #include "Menus/OptionsManager.h"
@@ -168,6 +169,7 @@ bool CGame::Init(IGameFramework *pFramework)
 
 	RegisterConsoleVars();
 	RegisterConsoleCommands();
+	CXPVisor_Init();        // CXP_VIS 04: the helmet visor, see CXPVisor.cpp
 	CoopHeap::Check("the game's console variables registered");
 	CoopAI::Init();
 	CoopHeap::Check("CoopAI::Init");
@@ -425,6 +427,10 @@ bool CGame::CompleteInit()
 #ifdef GAME_DEBUG_MEM
 	DumpMemInfo("CGame::CompleteInit");
 #endif
+	// Register cxp_vis in the menu, before the local Player script is loaded.
+	if (gEnv->pScriptSystem && !gEnv->pSystem->IsDedicated())
+		gEnv->pScriptSystem->ExecuteFile("Scripts/CXP_Visual.lua", false);
+
 	CoopHeap::Check("CGame::CompleteInit");
 	return true;
 }

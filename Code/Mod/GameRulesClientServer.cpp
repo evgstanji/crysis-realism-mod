@@ -1558,8 +1558,8 @@ IMPLEMENT_RMI(CGameRules, ClEnteredGame)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CGameRules, ClCoopAIMove)
 {
-	IActor* pActor = GetActorByEntityId(params.id);
-	const bool usable = pActor && !pActor->IsPlayer() && static_cast<CActor*>(pActor)->GetActorClass() == CPlayer::GetActorClassType();
+	IActor* pActor = CoopAI::MirrorAIActor(params.id, params.name.c_str());
+	const bool usable = pActor && static_cast<CActor*>(pActor)->GetActorClass() == CPlayer::GetActorClassType();
 	// Summarize received and unusable updates without logging every network packet.
 	static int received = 0, missing = 0;
 	static float nextLog = 0.0f;
@@ -1597,14 +1597,14 @@ IMPLEMENT_RMI(CGameRules, ClCoopAIMove)
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CGameRules, ClCoopShot)
 {
-	CoopAI::OnShotMirror(params.shooter, params.weapon.c_str(), params.pos, params.dir, params.mountedId, params.mountedName.c_str());
+	CoopAI::OnShotMirror(params.shooter, params.shooterName.c_str(), params.weapon.c_str(), params.pos, params.dir, params.mountedId, params.mountedName.c_str());
 	return true;
 }
 
 //------------------------------------------------------------------------
 IMPLEMENT_RMI(CGameRules, ClCoopVehicle)
 {
-	CoopAI::OnVehicleState(params.id, params.seq, params.pos, params.rot, params.vel, params.w);
+	CoopAI::OnVehicleState(params.id, params.generation, params.seq, params.pos, params.rot, params.vel, params.w);
 	return true;
 }
 

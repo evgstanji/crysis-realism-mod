@@ -28,6 +28,7 @@ CThrow::CThrow()
 : m_throwableId(0),
 	m_throwableAction(0),
 	m_usingGrenade(true),
+	m_holdSequence(0),
 	m_forceNextThrow(false),
 	m_throw_time(0.0f)
 {
@@ -138,6 +139,7 @@ void CThrow::PatchParams(const struct IItemParamsNode *patch)
 void CThrow::Activate(bool activate)
 {
 	CSingle::Activate(activate);
+	++m_holdSequence;
 
 	m_hold_timer=0.0f;
 
@@ -174,11 +176,14 @@ bool CThrow::IsReadyToFire() const
 //------------------------------------------------------------------------
 struct CThrow::StartThrowAction
 {
-	StartThrowAction(CThrow *_throw): pthrow(_throw) {};
+	StartThrowAction(CThrow *pThrow) : pthrow(pThrow), sequence(++pThrow->m_holdSequence) {}
 	CThrow *pthrow;
+	uint32 sequence;
 
 	void execute(CItem *_this)
 	{
+		if (sequence != pthrow->m_holdSequence || !pthrow->m_firing)
+			return;
 		pthrow->m_pulling = false;
 		pthrow->m_pWeapon->PlayAction(pthrow->m_throwactions.hold, 0, true, CItem::eIPAF_Default|CItem::eIPAF_NoBlend);
 	}
@@ -305,6 +310,9 @@ void CThrow::DoThrow()
 			m_pWeapon->GetEntity()->GetClass()->GetName(), GetName() ? GetName() : "?", (int)m_usingGrenade, pThrowable ? pThrowable->GetName() : "-",
 			gEnv->bServer ? "server" : "client", pGraph ? pGraph->GetCurrentStateName() : "-");
 	}
+	// Releasing the grenade can beat the queued pull-to-hold action.
+	++m_holdSequence;
+	m_pulling = false;
 	m_throw_time = m_throwparams.delay;
 	m_throwing = true;
 	m_thrown = false;
